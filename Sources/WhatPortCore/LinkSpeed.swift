@@ -45,8 +45,10 @@ public extension PortState {
         if let usb = usbSpeed {
             return LinkSpeed(mbps: Self.usbMbps(usb), label: usb.label)
         }
+        // The raw rate ("5.40Gbps/lane (HBR2)") is relabelled like the other
+        // speeds, since the label reaches the popover row and tile.
         if !dpLinkRate.isEmpty, let mbps = Self.parseMbps(dpLinkRate), mbps > 0 {
-            return LinkSpeed(mbps: mbps, label: dpLinkRate)
+            return LinkSpeed(mbps: mbps, label: Self.gbpsLabel(mbps))
         }
         return nil
     }
@@ -61,6 +63,14 @@ public extension PortState {
         if lower.contains("gbps") { return Int((value * 1000).rounded()) }
         if lower.contains("mbps") { return Int(value.rounded()) }
         return nil
+    }
+
+    // "5.4 Gbps", or "20 Gbps" for a whole figure: one decimal at most, as
+    // the other link-speed labels.
+    private static func gbpsLabel(_ mbps: Int) -> String {
+        let tenths = (mbps + 50) / 100
+        if tenths % 10 == 0 { return "\(tenths / 10) Gbps" }
+        return "\(tenths / 10).\(tenths % 10) Gbps"
     }
 
     private static func usbMbps(_ speed: USBSpeed) -> Int {

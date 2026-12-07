@@ -36,9 +36,9 @@ import WhatPortAppKit
     }
 
     // Review findings: a port's history only grows while it has a power
-    // reading and is not cleared, so without one now (unplugged, or a
-    // data-only device) the readings may be old. Heading and spoken label
-    // must not claim the last minute then.
+    // reading, and clears only when the port goes idle, so an active port
+    // with no reading now (a data-only device) may show old readings. The
+    // heading and spoken label must not claim the last minute then.
     @Test func withoutAReadingNowTheCardSaysLastReadings() {
         let live = PortPowerGraph(history: history([5, 6]), nowWatts: 6, locale: english)
         #expect(live.title == "Power \u{00B7} Last Minute")

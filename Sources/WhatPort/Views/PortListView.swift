@@ -120,7 +120,7 @@ struct PortListView: View {
 
     // The detail view's old fixed height, kept as its floor: a short list
     // (one or two ports) would leave the detail cards too little room.
-    static let minimumDetailHeight: CGFloat = 560
+    nonisolated static let minimumDetailHeight: CGFloat = 560
 
     // The detail view takes the list view's last height, so opening a port
     // does not change the popover's size, but no less than its old 560 pt;
@@ -270,7 +270,7 @@ struct PortListView: View {
     // read exactly zero, it reads a few milliwatts. Desktop Macs idle far
     // above that, so a 1 W floor filters the ghost reading; the header uses
     // it to tell a desktop from a laptop on battery.
-    static let minimumWallPowerWatts = 1.0
+    nonisolated static let minimumWallPowerWatts = 1.0
 
     // Reduced-detail note: this Mac's port controller doesn't publish the
     // HPM roster (Intel, or an Apple Silicon Mac without one), so the app is
@@ -365,7 +365,7 @@ struct PortListView: View {
     }
 
     // The last minute of power in, as WhatGPU's power card: heading with the
-    // average, a sparkline, then Now / Peak / Wall (or Out). Only shown
+    // average, a sparkline, then Low / Peak / Out. Only shown
     // once there are two samples and power came in during the window.
     @ViewBuilder
     private func powerGraphCard(_ summary: PopoverSummary) -> some View {

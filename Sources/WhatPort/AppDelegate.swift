@@ -226,8 +226,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let hosting = NSHostingController(rootView: surfaceContent())
         let window = NSWindow(contentViewController: hosting)
         window.title = "WhatPort"
-        // Not .resizable: the content is a fixed-width (320pt) popover layout
-        // that doesn't reflow, so a fixed-size window is intentional.
+        // Not .resizable: the content is a fixed-width popover layout
+        // (PortListView.width(forScale:)) that doesn't reflow, so a fixed-size
+        // window is intentional.
         window.styleMask = [.titled, .closable, .miniaturizable]
         // Don't deallocate on close: applicationShouldTerminateAfterLastWindowClosed
         // decides whether closing quits the app.
