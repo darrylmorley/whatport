@@ -63,7 +63,8 @@ public final class PluginRegistry {
     // Extra rows appended inside PortDetailView's Power section. Same contract
     // as deviceTreeBuilders: the closure owns its own gating and returns nil
     // when it has nothing to show, so the host renders nothing rather than an
-    // empty row.
+    // empty row. Each row brings its own row chrome (a WhatXLabelRow or
+    // WhatXCardRow, with the hairline above it): the host adds none.
     public private(set) var powerRowBuilders: [(PortState) -> AnyView?] = []
     public func register(powerRowBuilder: @escaping (PortState) -> AnyView?) {
         powerRowBuilders.append(powerRowBuilder)

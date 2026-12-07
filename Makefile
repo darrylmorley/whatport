@@ -1,6 +1,12 @@
 # WhatPort build helpers
 
 APP = .build/WhatPort.app
+# Dev bundles carry the latest release tag (v1.11.0 -> 1.11.0), so About shows
+# a real version. Release builds write their own in smoke-test.sh.
+VERSION := $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')
+ifeq ($(VERSION),)
+VERSION := 0.0.0
+endif
 
 .PHONY: build app run clean test
 
@@ -25,7 +31,7 @@ app: build
 		-c "Add :CFBundleDisplayName string WhatPort" \
 		-c "Add :CFBundleIdentifier string app.whatport.whatport" \
 		-c "Add :CFBundleVersion string 1" \
-		-c "Add :CFBundleShortVersionString string 1.0" \
+		-c "Add :CFBundleShortVersionString string $(VERSION)" \
 		-c "Add :CFBundlePackageType string APPL" \
 		-c "Add :CFBundleExecutable string WhatPort" \
 		-c "Add :LSMinimumSystemVersion string 14.0" \

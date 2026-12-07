@@ -160,21 +160,20 @@ public struct PortState: Identifiable, Sendable {
     // fronts and can flip from hub to child as a tree enumerates over
     // successive polls; connect/disconnect matching must not key off that. The
     // tree's root enumerates first and stays put for the life of the
-    // connection, so it is used here instead. displayWidth/displayHeight are
-    // only ever populated alongside a display name, so their presence marks
-    // the display branch and keeps its priority, matching deviceName's own
-    // precedence. Falls back to deviceName when there is no tree to draw a
-    // root from, so callers that only set deviceName still get a usable
-    // identity. Nil when the port has no name at all.
+    // connection, so it is used here instead. A display's name is not: its
+    // hints fill in after the connect event, so preferring it would give one
+    // connection two names. Falls back to deviceName (a plain DP display, or
+    // callers that only set deviceName) when there is no tree to draw a root
+    // from. Nil when the port has no name at all.
     //
-    // Known residual: with two independent roots on one port (a registry
-    // anomaly), usbDevices.first is only as stable as IOKit's iteration
-    // order, so the identity could still flip there. Accepted as rare on
-    // top of rare; the coalescer's nil-leniency does not cover it.
+    // Known residual: the name is the smallest among the roots present, so if
+    // a hub's USB3 half enumerates a poll before its USB2 half, the name
+    // changes once as the second root appears. A reconnect caught in that
+    // poll would read as a device swap.
     public var eventIdentityName: String? {
-        if displayWidth != 0 || displayHeight != 0 { return deviceName }
-        if let root = usbDevices.first { return root.productName }
-        return deviceName
+        // A USB3 hub or dock is two roots (its USB2 and USB3 halves) that
+        // IOKit lists in either order, so take the first root by name.
+        usbDevices.filter { $0.hubDepth == 0 }.map(\.productName).min() ?? deviceName
     }
 
     // "+N more" for the free tier: real devices beyond the fronted one.
@@ -606,11 +605,11 @@ public enum USBDeviceClass: Sendable, Equatable {
         case .audio: return "Audio"
         case .video: return "Video"
         case .massStorage: return "Storage"
-        case .smartCard: return "Smart card"
+        case .smartCard: return "Smart Card"
         case .billboard: return "Billboard"
         case .wireless: return "Wireless"
         case .miscellaneous: return "Miscellaneous"
-        case .vendorSpecific: return "Vendor-specific"
+        case .vendorSpecific: return "Vendor-Specific"
         }
     }
 }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import WhatPortCore
 
@@ -11,9 +12,12 @@ private func magSafeSnapshot(
     fullyCharged: Bool = false,
     systemPowerIn: Int = 5_600,
     chargerData: [ChargerInput] = [],
-    usbCActive: Bool = false
+    usbCActive: Bool = false,
+    batteryInstalled: Bool = true,
+    timestamp: Date = .now
 ) -> PortManagerSnapshot {
     PortManagerSnapshot(
+        timestamp: timestamp,
         hpmPorts: [
             HPMPortInput(uuid: "AAAA-1", portNumber: 1, portType: "USB-C"),
             HPMPortInput(uuid: "BBBB-1", portNumber: 1, portType: "MagSafe 3")
@@ -28,7 +32,8 @@ private func magSafeSnapshot(
             systemVoltageIn: 20_000,
             systemCurrentIn: 280,
             isCharging: isCharging,
-            fullyCharged: fullyCharged
+            fullyCharged: fullyCharged,
+            batteryInstalled: batteryInstalled
         )
     )
 }
@@ -92,6 +97,17 @@ private func magSafePort(_ manager: PortManager) -> PortState? {
 
     #expect(magSafePort(manager)?.power?.watts == 7.2)
     #expect(manager.chargingStatus == .onHoldForHealth)
+}
+
+// A MacBook with a failed battery (BatteryInstalled = false) has no charge
+// state, but its charger still powers it: the MagSafe card keeps its watts.
+@Test func aFailedBatteryDropsTheChargeStateButKeepsTheChargerReading() {
+    let manager = PortManager()
+    manager.applySnapshot(magSafeSnapshot(isCharging: false, chargerData: [magSafeContract], batteryInstalled: false))
+
+    #expect(manager.chargingStatus == nil)
+    #expect(manager.noBatteryInstalled)
+    #expect(magSafePort(manager)?.power?.watts == 5.6)
 }
 
 @Test func magSafeStillShowsPowerWhileActivelyCharging() {
@@ -406,4 +422,24 @@ private func magSafePort(_ manager: PortManager) -> PortState? {
         magSafePort(sourcing)?.power?.direction == .incoming,
         "MagSafe is delivering; a USB-C port feeding a peripheral is not evidence otherwise"
     )
+}
+
+// The popover's power graph reads incomingPowerHistory: one total per poll,
+// 0 W when nothing is supplying power, so an unplugged charger drops to zero
+// instead of leaving its last readings on the graph.
+@Test func incomingPowerHistoryRecordsEveryPollIncludingZero() {
+    let manager = PortManager()
+    manager.applySnapshot(magSafeSnapshot(isCharging: true, chargerData: [magSafeContract]))
+    manager.applySnapshot(magSafeSnapshot(magSafeConnected: false, isCharging: false, systemPowerIn: 0))
+
+    #expect(manager.incomingPowerHistory.map(\.watts) == [5.6, 0])
+}
+
+@Test func incomingPowerHistoryKeepsTheLastMinute() {
+    let manager = PortManager()
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    for second in 0..<70 {
+        manager.applySnapshot(magSafeSnapshot(isCharging: true, chargerData: [magSafeContract], timestamp: start.addingTimeInterval(Double(second))))
+    }
+    #expect(manager.incomingPowerHistory.count == 60)
 }

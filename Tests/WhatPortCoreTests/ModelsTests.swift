@@ -222,15 +222,38 @@ import Testing
 
 // MARK: - eventIdentityName
 
-@Test func eventIdentityNamePrefersDeviceNameWhenADisplayIsPresent() {
+// A display's name arrives after the connect event (its hints fill in
+// later), so it must not replace the tree root as the identity: one
+// connection would read "Connected: Hub" then "Disconnected: 27-inch
+// Display", and a quick replug would count as a device swap.
+@Test func eventIdentityNameKeepsTheTreeRootWhenADisplayIsPresent() {
     var port = PortState(id: 1, ccConnected: true, deviceName: "27-inch Display")
     port.displayWidth = 3840
     port.displayHeight = 2160
-    // A device tree can still be present behind a DP/TB port (e.g. a hub
-    // sharing the same cable); the display keeps priority either way.
     port.usbDevices = [
         USBDeviceInfo(productName: "Hub", vendorName: "", deviceClass: .hub)
     ]
+    #expect(port.eventIdentityName == "Hub")
+}
+
+// A USB3 hub or dock shows up as two roots (its USB2 and USB3 halves), and
+// IOKit lists them in either order. The identity must not follow that order.
+@Test func eventIdentityNameIgnoresTheOrderOfTwoRoots() {
+    let usb2 = USBDeviceInfo(productName: "USB2.0 Hub", vendorName: "", deviceClass: .hub)
+    let usb3 = USBDeviceInfo(productName: "USB3.0 Hub", vendorName: "", deviceClass: .hub)
+    var first = PortState(id: 1, ccConnected: true)
+    first.usbDevices = [usb2, usb3]
+    var second = PortState(id: 1, ccConnected: true)
+    second.usbDevices = [usb3, usb2]
+    #expect(first.eventIdentityName == "USB2.0 Hub")
+    #expect(second.eventIdentityName == "USB2.0 Hub")
+}
+
+// A display with no USB tree behind it (plain DP alt-mode) keeps its name.
+@Test func eventIdentityNameFallsBackToTheDisplayWithoutATree() {
+    var port = PortState(id: 1, ccConnected: true, deviceName: "27-inch Display")
+    port.displayWidth = 3840
+    port.displayHeight = 2160
     #expect(port.eventIdentityName == "27-inch Display")
 }
 

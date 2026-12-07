@@ -62,6 +62,10 @@ public struct RawChargingPower: Sendable {
     public let isCharging: Bool       // battery is actively charging
     public let fullyCharged: Bool     // battery is full
     public let notChargingReason: Int // ChargerData.NotChargingReason bitfield
+    // False on a Mac with no battery: Apple Silicon desktops, and a MacBook
+    // whose battery has failed. There is then no charge state, but the
+    // telemetry above still feeds charger attribution.
+    public let batteryInstalled: Bool
 }
 
 // One advertised PDO from the charger's USB-PD menu (UsbHvcMenu).
@@ -148,6 +152,9 @@ public enum PowerReader {
 
         // No charger connected at all, nothing to report
         guard externalConnected else { return nil }
+        // Only an explicit false counts, so a node without the key keeps its
+        // charge state.
+        let batteryInstalled = properties["BatteryInstalled"] == nil || ioBool(properties["BatteryInstalled"])
 
         let telemetry = ioDictionary(properties["PowerTelemetryData"])
         let powerIn = ioInt(telemetry["SystemPowerIn"])
@@ -165,7 +172,8 @@ public enum PowerReader {
             systemCurrentIn: ioInt(telemetry["SystemCurrentIn"]),
             isCharging: isCharging,
             fullyCharged: fullyCharged,
-            notChargingReason: notChargingReason
+            notChargingReason: notChargingReason,
+            batteryInstalled: batteryInstalled
         )
     }
 

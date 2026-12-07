@@ -74,7 +74,7 @@ final class UpdateChecker: ObservableObject {
 
                 if let error {
                     Self.log.error("Update check failed: \(error.localizedDescription, privacy: .public)")
-                    if visible { self.showAlert(title: "Couldn't check for updates", message: error.localizedDescription) }
+                    if visible { self.showAlert(title: "Couldn't Check for Updates", message: error.localizedDescription) }
                     return
                 }
 
@@ -83,7 +83,7 @@ final class UpdateChecker: ObservableObject {
                       let tag = json["tag_name"] as? String,
                       let urlString = json["html_url"] as? String,
                       let url = URL(string: urlString) else {
-                    if visible { self.showAlert(title: "Couldn't check for updates", message: "Unexpected response from GitHub.") }
+                    if visible { self.showAlert(title: "Couldn't Check for Updates", message: "Unexpected response from GitHub.") }
                     return
                 }
 
@@ -109,7 +109,7 @@ final class UpdateChecker: ObservableObject {
                     self.available = nil
                     if visible {
                         self.showAlert(
-                            title: "You're up to date",
+                            title: "You're Up to Date",
                             message: "WhatPort \(AppInfo.version) is the latest version."
                         )
                     }
@@ -141,7 +141,7 @@ final class UpdateChecker: ObservableObject {
         NSApp.activate()
 
         let alert = NSAlert()
-        alert.messageText = "WhatPort \(update.version) is available"
+        alert.messageText = "WhatPort \(update.version) Is Available"
         alert.informativeText = "You're on \(AppInfo.version). Open the release page to read the notes and download."
         alert.window.level = .floating
         let hasDownload = update.downloadURL != nil

@@ -9,3 +9,4 @@ DerivedData/
 default.profraw
 .env
 dist-debug/
+TODO.md

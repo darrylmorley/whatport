@@ -87,13 +87,17 @@ public final class PortManager: @unchecked Sendable {
     public private(set) var isCharging: Bool = false
     public private(set) var fullyCharged: Bool = false
     // The Mac's charging status when a charger is connected (nil on battery or
-    // on a Mac with no battery controller). Answers "why isn't it charging?".
+    // on a Mac with no battery installed). Answers "why isn't it charging?".
     public private(set) var chargingStatus: ChargingStatus?
+    /// The battery node says no battery is installed: an Apple Silicon
+    /// desktop, or a MacBook whose battery has failed. A direct signal, so the
+    /// popover need not guess a desktop from the wall draw.
+    public private(set) var noBatteryInstalled: Bool = false
     // Total wall power the Mac itself is drawing, straight from the SMC.
     // System-level like isCharging/chargingStatus, and set directly from the
     // snapshot rather than through correlate(): it isn't attributed to any
     // one port. Present on desktops too, where chargingStatus is always nil
-    // (no battery controller) but the SMC still reports real wall draw.
+    // (no battery installed) but the SMC still reports real wall draw.
     public private(set) var systemWallPowerWatts: Double?
 
     // Machine-wide Thunderbolt/XHCI controller power state, set directly from
@@ -106,6 +110,11 @@ public final class PortManager: @unchecked Sendable {
 
     // Power history for sparkline graphs (per port ID)
     public private(set) var powerHistory: [Int: [PowerSample]] = [:]
+
+    // Total power in across all ports, one sample per poll, 0 W when nothing
+    // is supplying power. The popover's power graph reads this: unlike the
+    // per-port history, it keeps going (at zero) after a charger is unplugged.
+    public private(set) var incomingPowerHistory: [PowerSample] = []
 
     // Per-port connection-lifecycle phase, derived from IOAccessoryManager
     // signals (see PortLifecycleStateMachine). Absence of an entry means
@@ -122,8 +131,9 @@ public final class PortManager: @unchecked Sendable {
     // regardless of whether the disagreement gets logged.
     private var loggedPDDisagreements: Set<String> = []
 
-    // 60 samples at the 1s poll interval = the 60s window the sparkline labels.
-    private let maxPowerSamples = 60
+    // The graphs say "Last Minute". Hardware events add snapshots between the
+    // 1 s polls, so the histories are trimmed by age, not by sample count.
+    private let powerHistoryWindow: TimeInterval = 60
 
     // Port recorder: stores long-running history and events.
     // When nil, recording is disabled (no-op). Set by the Pro plugin
@@ -136,11 +146,15 @@ public final class PortManager: @unchecked Sendable {
     // This is the single entry point for all state updates.
     public func applySnapshot(_ snapshot: PortManagerSnapshot) {
         powerMeteringAvailable = snapshot.powerMeteringAvailable
-        isCharging = snapshot.chargingPower?.isCharging ?? false
-        fullyCharged = snapshot.chargingPower?.fullyCharged ?? false
+        noBatteryInstalled = snapshot.chargingPower?.batteryInstalled == false
+        // With no battery there is nothing to charge, whatever the node says.
+        isCharging = !noBatteryInstalled && (snapshot.chargingPower?.isCharging ?? false)
+        fullyCharged = !noBatteryInstalled && (snapshot.chargingPower?.fullyCharged ?? false)
         // chargingPower is non-nil only when a charger is connected (the reader
-        // gates on ExternalConnected), so nil here means on battery / no battery.
-        chargingStatus = snapshot.chargingPower.map {
+        // gates on ExternalConnected), so nil here means on battery. A Mac
+        // with no battery installed (a desktop, or a failed battery) has no
+        // charge state either, though its reading still feeds attribution.
+        chargingStatus = snapshot.chargingPower.flatMap { $0.batteryInstalled ? $0 : nil }.map {
             ChargingStatus(
                 isCharging: $0.isCharging,
                 fullyCharged: $0.fullyCharged,
@@ -208,11 +222,26 @@ public final class PortManager: @unchecked Sendable {
             if let power = port.power {
                 var history = powerHistory[port.id] ?? []
                 history.append(PowerSample(timestamp: snapshot.timestamp, watts: power.watts))
-                if history.count > maxPowerSamples {
-                    history.removeFirst(history.count - maxPowerSamples)
-                }
+                Self.trim(&history, before: snapshot.timestamp.addingTimeInterval(-powerHistoryWindow))
                 powerHistory[port.id] = history
+            } else if !port.isActive {
+                // Unplugged: drop the old readings so they never come back
+                // as the next device's graph. An active port with no reading
+                // (a data-only device) keeps its last readings.
+                powerHistory[port.id] = nil
             }
+        }
+
+        incomingPowerHistory.append(PowerSample(timestamp: snapshot.timestamp, watts: totalWattsIn))
+        Self.trim(&incomingPowerHistory, before: snapshot.timestamp.addingTimeInterval(-powerHistoryWindow))
+    }
+
+    // Drops samples at or before the cutoff. Samples arrive in time order.
+    private static func trim(_ history: inout [PowerSample], before cutoff: Date) {
+        if let firstKept = history.firstIndex(where: { $0.timestamp > cutoff }) {
+            history.removeFirst(firstKept)
+        } else {
+            history.removeAll()
         }
     }
 
@@ -621,6 +650,7 @@ public struct ChargingPowerInput: Sendable {
     public let isCharging: Bool       // battery is actively charging
     public let fullyCharged: Bool     // battery is full
     public let notChargingReason: Int // AppleSmartBattery NotChargingReason bitfield
+    public let batteryInstalled: Bool // false: a desktop, or a MacBook with a failed battery
 
     public init(
         systemPowerIn: Int,
@@ -628,7 +658,8 @@ public struct ChargingPowerInput: Sendable {
         systemCurrentIn: Int,
         isCharging: Bool = false,
         fullyCharged: Bool = false,
-        notChargingReason: Int = 0
+        notChargingReason: Int = 0,
+        batteryInstalled: Bool = true
     ) {
         self.systemPowerIn = systemPowerIn
         self.systemVoltageIn = systemVoltageIn
@@ -636,13 +667,14 @@ public struct ChargingPowerInput: Sendable {
         self.isCharging = isCharging
         self.fullyCharged = fullyCharged
         self.notChargingReason = notChargingReason
+        self.batteryInstalled = batteryInstalled
     }
 }
 
 // Total system DC-in (wall) power straight from the SMC rails, independent of
-// AppleSmartBattery. System-level, like ChargingPowerInput, but present on
-// desktop Macs too: they have no battery controller, so chargingPower is
-// always nil there even though the SMC still reports real wall draw.
+// AppleSmartBattery. System-level, like ChargingPowerInput. On a desktop the
+// battery node reports no battery installed, so there is no charge state,
+// but the SMC still reports real wall draw.
 public struct SystemPowerInput: Sendable {
     public let watts: Double
     public let volts: Double
@@ -1655,8 +1687,9 @@ extension PortManager {
             contracts: smcPortContracts,
             ports: results,
             chargerNodes: chargerData,
-            // chargingPower is non-nil only when a charger is connected: the
-            // reader gates on ExternalConnected.
+            // chargingPower is non-nil only when external power is connected:
+            // the reader gates on ExternalConnected, which a desktop's battery
+            // node also reports (its wall power).
             externalConnected: chargingPower != nil,
             // The same channels' power-OUT readings, so a channel measurably
             // feeding a peripheral cannot be published as an incoming charge.

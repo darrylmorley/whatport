@@ -9,86 +9,102 @@ struct UpdateBanner: View {
     @ObservedObject private var installer = Installer.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(.tint)
-                Text("WhatPort \(update.version) available")
-                    .scaledFont(.subheadline, weight: .semibold)
-                Spacer()
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "arrow.down.circle")
+                .scaledFont(size: 16)
+                .foregroundStyle(WhatXColor.blue)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("WhatPort \(update.version) Available")
+                    .whatXFont(.heading)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                content
             }
-
-            content
+            Spacer(minLength: 4)
+            trailingAction
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.tint.opacity(0.08))
+        .padding(rowPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Tint only, no edge, as in the design.
+        .background(
+            WhatXColor.blueTint,
+            in: RoundedRectangle(cornerRadius: WhatXMetrics.rowCardRadius, style: .continuous)
+        )
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 
+    // A slim row: 9 around, 12 on the leading side.
+    private var rowPadding: EdgeInsets {
+        EdgeInsets(top: 9, leading: 12, bottom: 9, trailing: 9)
+    }
+
+    // The line under the title: "Release notes" as a text link, the progress
+    // label while installing, or the failure / blocked message.
     @ViewBuilder
     private var content: some View {
         switch installer.state {
         case .idle:
-            HStack(spacing: 10) {
-                if update.downloadURL != nil {
-                    Button("Update") { installer.install(update) }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                }
-                Button("Release Notes") { NSWorkspace.shared.open(update.url) }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                Spacer()
-            }
-            .scaledFont(.footnote)
-
+            releaseNotesLink
         case .downloading:
-            progressRow("Downloading\u{2026}")
+            progressLabel("Downloading\u{2026}")
         case .verifying:
-            progressRow("Verifying\u{2026}")
+            progressLabel("Verifying\u{2026}")
         case .installing:
-            progressRow("Installing\u{2026}")
-
+            progressLabel("Installing\u{2026}")
         case .failed(let message):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Update failed: \(message)")
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Update Failed: \(message)")
+                    .whatXFont(.detail)
+                    .foregroundStyle(WhatXColor.text2)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
-                    if update.downloadURL != nil {
-                        Button("Retry") { installer.install(update) }
-                            .controlSize(.small)
-                    }
-                    Button("Release Notes") { NSWorkspace.shared.open(update.url) }
-                        .buttonStyle(.borderless)
-                        .controlSize(.small)
-                    Spacer()
-                }
-                .scaledFont(.footnote)
+                releaseNotesLink
             }
-
         case .blocked(let message):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(message)
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
+                    .whatXFont(.detail)
+                    .foregroundStyle(WhatXColor.text2)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Release Notes") { NSWorkspace.shared.open(update.url) }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                    .scaledFont(.footnote)
+                releaseNotesLink
             }
         }
     }
 
-    private func progressRow(_ label: String) -> some View {
-        HStack(spacing: 8) {
+    // The capsule on the right: Update when idle, Retry after a failure,
+    // a spinner while installing. Update/Retry only when the in-place
+    // install can run (downloadURL present), as before.
+    @ViewBuilder
+    private var trailingAction: some View {
+        switch installer.state {
+        case .idle:
+            if update.downloadURL != nil {
+                Button("Update") { installer.install(update) }
+                    .buttonStyle(WhatXProminentButtonStyle())
+            }
+        case .downloading, .verifying, .installing:
             ProgressView().controlSize(.small)
-            Text(label)
-                .scaledFont(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer()
+        case .failed:
+            if update.downloadURL != nil {
+                Button("Retry") { installer.install(update) }
+                    .buttonStyle(WhatXProminentButtonStyle())
+            }
+        case .blocked:
+            EmptyView()
         }
+    }
+
+    private var releaseNotesLink: some View {
+        Button("Release Notes") { NSWorkspace.shared.open(update.url) }
+            .buttonStyle(.plain)
+            .whatXFont(.detail)
+            .foregroundStyle(WhatXColor.text2)
+    }
+
+    private func progressLabel(_ label: String) -> some View {
+        Text(label)
+            .whatXFont(.detail)
+            .foregroundStyle(WhatXColor.text2)
     }
 }

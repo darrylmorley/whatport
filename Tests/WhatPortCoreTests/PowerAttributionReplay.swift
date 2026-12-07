@@ -162,7 +162,8 @@ struct PowerAttributionReplayTests {
                 systemCurrentIn: cp.systemCurrentIn,
                 isCharging: cp.isCharging,
                 fullyCharged: cp.fullyCharged,
-                notChargingReason: cp.notChargingReason
+                notChargingReason: cp.notChargingReason,
+                batteryInstalled: cp.batteryInstalled
             )
         }
         let chargerIdentity = rawChargerIdentity.map { ci in

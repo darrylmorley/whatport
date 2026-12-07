@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import WhatPortCore
 
@@ -96,8 +97,10 @@ import Testing
 @Test func portManagerTracksPowerHistory() {
     let manager = PortManager()
 
+    let start = Date(timeIntervalSince1970: 1_000_000)
     for i in 0..<65 {
         let snapshot = PortManagerSnapshot(
+            timestamp: start.addingTimeInterval(Double(i)),
             phyData: [PhyInput(phyID: 0)],
             tbData: [ThunderboltInput(socketID: 1)],
             powerData: [PowerInput(portIndex: 1, watts: i * 1000)]
@@ -106,8 +109,61 @@ import Testing
     }
 
     let history = manager.powerHistory[1] ?? []
-    #expect(history.count == 60) // capped at maxPowerSamples
+    #expect(history.count == 60) // one a second: the last minute
     #expect(history.last?.watts == 64.0) // last sample: 64000 mW = 64.0W
+}
+
+// Hardware events add snapshots between the 1 s polls, so the history is
+// trimmed by age, not count: a sample every half second still covers the
+// whole minute.
+@Test func powerHistoryKeepsTheLastMinuteNotTheLastSixtySamples() {
+    let manager = PortManager()
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    for i in 0..<120 {
+        manager.applySnapshot(PortManagerSnapshot(
+            timestamp: start.addingTimeInterval(Double(i) * 0.5),
+            phyData: [PhyInput(phyID: 0)],
+            tbData: [ThunderboltInput(socketID: 1)],
+            powerData: [PowerInput(portIndex: 1, watts: 5000)]
+        ))
+    }
+    #expect(manager.powerHistory[1]?.count == 120)
+    #expect(manager.incomingPowerHistory.count == 120)
+}
+
+// An unplugged port's readings would otherwise wait in the history and
+// reappear as its graph when the next device is plugged in.
+@Test func portManagerClearsPowerHistoryWhenThePortGoesIdle() {
+    let manager = PortManager()
+    let powered = PortManagerSnapshot(
+        phyData: [PhyInput(phyID: 0)],
+        tbData: [ThunderboltInput(socketID: 1)],
+        powerData: [PowerInput(portIndex: 1, watts: 5000)]
+    )
+    manager.applySnapshot(powered)
+    manager.applySnapshot(powered)
+    #expect(manager.powerHistory[1]?.count == 2)
+
+    manager.applySnapshot(PortManagerSnapshot(phyData: [PhyInput(phyID: 0)], tbData: [ThunderboltInput(socketID: 1)]))
+    #expect(manager.ports.first?.isActive == false)
+    #expect(manager.powerHistory[1] == nil)
+}
+
+// A data-only device has no power reading but the port is still in use:
+// its earlier readings stay.
+@Test func portManagerKeepsPowerHistoryWhileThePortIsActive() {
+    let manager = PortManager()
+    manager.applySnapshot(PortManagerSnapshot(
+        phyData: [PhyInput(phyID: 0, lane0Transport: "USB3", lane0PowerLevel: "on")],
+        tbData: [ThunderboltInput(socketID: 1)],
+        powerData: [PowerInput(portIndex: 1, watts: 5000)]
+    ))
+    manager.applySnapshot(PortManagerSnapshot(
+        phyData: [PhyInput(phyID: 0, lane0Transport: "USB3", lane0PowerLevel: "on")],
+        tbData: [ThunderboltInput(socketID: 1)]
+    ))
+    #expect(manager.ports.first?.isActive == true)
+    #expect(manager.powerHistory[1]?.count == 1)
 }
 
 @Test func portManagerDeduplicatesTBAdapters() {

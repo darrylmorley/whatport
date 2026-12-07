@@ -44,10 +44,10 @@ public struct PortSnapshot: Sendable {
     // Only read while a charger is attached; empty otherwise.
     public let smcPortContracts: [RawSMCPortContract]
     // Total system DC-in (wall) power from the SMC, read once per snapshot.
-    // combineChargingPower already folds this into chargingPower when a
-    // battery controller is present; this is the same read kept available for
-    // desktops, which have no battery controller and so no chargingPower at
-    // all despite genuinely drawing wall power.
+    // combineChargingPower already folds this into chargingPower; this is the
+    // same read kept available on its own, for the popover's wall-draw figure
+    // (desktops, whose battery node reports no battery installed, and
+    // laptops whose charger no port holds a reading for).
     public let smcSystemPower: RawSMCSystemPower?
     // Machine-wide Thunderbolt/XHCI controller power state. Reader-only for
     // now: see ControllerPowerReader for the corpus evidence and why the
@@ -118,9 +118,9 @@ public enum SnapshotReader {
         let smcPortPower = smc.readPortPowerChannels()
 
         // One read of the SMC DC-in rails, shared by two consumers: the
-        // laptop charging-power path below (which discards it on desktops,
-        // no battery controller to combine it with) and smcSystemPower on
-        // the snapshot itself, which desktops can still read directly.
+        // charging-power path below (combined with the battery node, which a
+        // desktop also publishes, with no battery installed) and
+        // smcSystemPower on the snapshot itself.
         let smcSystemPower = smc.readSystemPowerInput()
 
         // Charger power-IN: the battery telemetry is the baseline (and gates on a
@@ -203,7 +203,8 @@ public enum SnapshotReader {
             systemCurrentIn: Int((smc.amps * 1000).rounded()),
             isCharging: battery.isCharging,
             fullyCharged: battery.fullyCharged,
-            notChargingReason: battery.notChargingReason
+            notChargingReason: battery.notChargingReason,
+            batteryInstalled: battery.batteryInstalled
         )
     }
 }

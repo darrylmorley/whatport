@@ -89,6 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // whenever it changes.
         applyDisplayMode(windowMode: AppSettings.shared.windowMode)
 
+        #if DEBUG
+        applyScreenshotLaunchArguments()
+        #endif
+
         AppSettings.shared.$windowMode
             .removeDuplicates()
             .dropFirst()
@@ -190,14 +194,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover == nil {
             let popover = NSPopover()
             popover.behavior = .transient
-            // Initial size only; the hosting controller resizes the popover to
-            // the SwiftUI content. Seed the width from the current font scale so
-            // it opens at the right width instead of flashing 320 then widening.
-            popover.contentSize = NSSize(
-                width: PortListView.width(forScale: FontScaleStore.shared.fontSize),
-                height: 560
-            )
-            popover.contentViewController = NSHostingController(rootView: surfaceContent())
+            // Size the popover from the SwiftUI content's preferred size before
+            // it shows. Seeding a placeholder size and letting the content shrink
+            // it after showing moves the arrow end off the menu bar on SDK 26+.
+            let hosting = NSHostingController(rootView: surfaceContent())
+            hosting.sizingOptions = [.preferredContentSize]
+            popover.contentViewController = hosting
             popover.delegate = self
             self.popover = popover
         }
@@ -367,6 +369,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    #if DEBUG
+    // Dev-only screenshot hooks, compiled out of release builds:
+    //   --appearance light|dark  sets the app's own appearance, so captures
+    //                            never switch the system Appearance.
+    //   --show-popover           opens the real popover from the status item
+    //                            at launch, without taking focus, and only when
+    //                            the status item sits on the built-in display.
+    //   --any-display            with --show-popover, skip the built-in check
+    //                            (only when the main screen is free to use).
+    private func applyScreenshotLaunchArguments() {
+        let arguments = ProcessInfo.processInfo.arguments
+        if let flagIndex = arguments.firstIndex(of: "--appearance") {
+            let value = flagIndex + 1 < arguments.count ? arguments[flagIndex + 1] : "nothing"
+            switch value {
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            default: NSLog("WhatPort: --appearance expects light or dark, got %@", value)
+            }
+        }
+        if arguments.contains("--show-settings") {
+            makeFooterContext().showingSettings = true
+        }
+        if arguments.contains("--show-popover") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.showPopoverOnBuiltInDisplay()
+            }
+        }
+        if DebugCapture.argument(after: "--open-window") == "about" {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: AboutView()))
+            window.title = "About WhatPort"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            aboutWindow = window
+            DebugCapture.showOnBuiltInDisplay(window, label: "About")
+        }
+    }
+
+    private func showPopoverOnBuiltInDisplay() {
+        guard let popover, let button = statusItem?.button else {
+            NSLog("WhatPort --show-popover: no status item (window mode?); not opening")
+            return
+        }
+        guard !popover.isShown else { return }
+        let screenNumberKey = NSDeviceDescriptionKey("NSScreenNumber")
+        guard let screen = button.window?.screen,
+              let displayID = screen.deviceDescription[screenNumberKey] as? CGDirectDisplayID,
+              CGDisplayIsBuiltin(displayID) != 0
+                || ProcessInfo.processInfo.arguments.contains("--any-display") else {
+            NSLog("WhatPort --show-popover: status item is not on the built-in display (%@); not opening",
+                  button.window?.screen?.localizedName ?? "no screen")
+            return
+        }
+        NSLog("WhatPort --show-popover: opening on %@", screen.localizedName)
+        // A status-item popover takes its appearance from the menu bar, not
+        // from NSApp, so pass --appearance on to it explicitly.
+        popover.appearance = NSApp.appearance
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+    #endif
+
+    #if DEBUG
+    // Dev-only placement log: the status button and popover frames in screen
+    // points, the gap between them, and the hosting controller's sizes.
+    func popoverWillShow(_ notification: Notification) {
+        guard let popover else { return }
+        NSLog("WhatPort popover-geometry willShow: contentSize=%@ preferredContentSize=%@ window=%@",
+              NSStringFromSize(popover.contentSize),
+              NSStringFromSize(popover.contentViewController?.preferredContentSize ?? .zero),
+              NSStringFromRect(popover.contentViewController?.view.window?.frame ?? .zero))
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        guard let popover, let button = statusItem?.button, let buttonWindow = button.window else { return }
+        let buttonFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let popoverWindow = popover.contentViewController?.view.window
+        let popoverFrame = popoverWindow?.frame ?? .zero
+        let hostView = popover.contentViewController?.view
+        let contentInWindow = hostView.map { $0.convert($0.bounds, to: nil) } ?? .zero
+        NSLog("WhatPort popover-geometry: screen=%@ button=%@ popoverWindow=%@ gap(buttonBottom-windowTop)=%.1f contentSize=%@ preferredContentSize=%@ hostFitting=%@ hostFrameInWindow=%@",
+              buttonWindow.screen?.localizedName ?? "?",
+              NSStringFromRect(buttonFrame), NSStringFromRect(popoverFrame),
+              buttonFrame.minY - popoverFrame.maxY,
+              NSStringFromSize(popover.contentSize),
+              NSStringFromSize(popover.contentViewController?.preferredContentSize ?? .zero),
+              NSStringFromSize(hostView?.fittingSize ?? .zero),
+              NSStringFromRect(contentInWindow))
+    }
+    #endif
 
     // Reset to the port list when the popover is dismissed, so a later plain
     // left-click always opens to the list, not whatever settings panel was last

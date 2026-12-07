@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 import WhatPortCore
 import WhatPortAppKit
 
@@ -23,73 +22,90 @@ struct PortDetailView: View {
     // false claim rather than an honestly unknown one. Defaults to false so
     // other call sites keep compiling.
     var reducedDetail: Bool = false
+    // "Detecting…" / "Negotiating…" while the port connects, as in the list.
+    var lifecyclePhase: PortLifecyclePhase? = nil
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: WhatXMetrics.cardSpacing) {
                 portHeader
+                    .padding(.bottom, 2)
                 cardContent
             }
-            .padding(16)
+            .padding(WhatXMetrics.panelPadding)
         }
     }
-
-    private var chartTint: Color { .blue }
 
     // MARK: - Port Identity Header
 
+    // The device name with the list row's second line under it ("Port 2 ·
+    // 40 Gbps"), or the port's own name with what it is doing.
     private var portHeader: some View {
-        HStack(alignment: .center) {
-            Text(portName)
-                .scaledFont(.title3, weight: .semibold)
-            Spacer()
+        HStack(alignment: .center, spacing: 10) {
+            WhatXIconTile(
+                systemImage: port.primaryProtocol.symbolName,
+                foreground: port.primaryProtocol.accentColor,
+                tint: port.primaryProtocol.tintColor
+            )
+            VStack(alignment: .leading, spacing: 1) {
+                Text(headerText.title)
+                    .whatXFont(.title)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                // Two lines: an unnamed port's subtitle is the full summary
+                // ("DP Alt-Mode, 8.1 Gbps (HBR3), 4 Lanes").
+                if let subtitle = Self.headerSubtitle(headerText.subtitle, chipLabel: protocolChipLabel) {
+                    Text(subtitle)
+                        .whatXFont(.detail)
+                        .foregroundStyle(WhatXColor.text2)
+                        .monospacedDigit()
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
             protocolChip
+                .fixedSize()
         }
+        .padding(.horizontal, 2)
     }
 
-    private var portName: String {
-        switch port.portType {
-        case .magSafe: return "MagSafe"
-        case .usbC: return "Port \(port.id)"
-        }
+    private var headerText: PortRowText {
+        Self.headerText(for: port, lifecyclePhase: lifecyclePhase, isCharging: isCharging, fullyCharged: fullyCharged)
+    }
+
+    nonisolated static func headerText(for port: PortState, lifecyclePhase: PortLifecyclePhase?, isCharging: Bool, fullyCharged: Bool) -> PortRowText {
+        PortRowText.detailHeader(
+            deviceName: port.deviceName,
+            isActive: port.isActive,
+            isConnecting: lifecyclePhase != nil,
+            portLabel: port.listLabel,
+            speed: port.linkSpeed?.label,
+            summary: PortSummaryText.text(for: port, lifecyclePhase: lifecyclePhase, isCharging: isCharging, fullyCharged: fullyCharged)
+        )
+    }
+
+    // An idle or charging port's summary is the pill's own word.
+    nonisolated static func headerSubtitle(_ subtitle: String, chipLabel: String) -> String? {
+        subtitle == chipLabel ? nil : subtitle
     }
 
     private var protocolChip: some View {
-        let (label, color) = protocolChipInfo
-        return Text(label)
-            .scaledFont(.caption, weight: .semibold)
-            .foregroundStyle(color)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.12), in: Capsule())
+        WhatXPill(
+            protocolChipLabel,
+            foreground: port.primaryProtocol.accentColor,
+            tint: port.primaryProtocol.tintColor
+        )
     }
 
-    private var protocolChipInfo: (String, Color) {
+    private var protocolChipLabel: String {
         switch port.primaryProtocol {
-        case .thunderbolt: return ("Thunderbolt", .blue)
-        case .displayPort:  return ("DisplayPort", .orange)
-        case .usbOnly:      return ("USB", .green)
-        case .charging:     return ("Charging", .yellow)
-        case .idle:         return ("Idle", .gray)
+        case .thunderbolt: return "Thunderbolt"
+        case .displayPort:  return "DisplayPort"
+        case .usbOnly:      return "USB"
+        case .charging:     return "Charging"
+        case .idle:         return "Idle"
         }
-    }
-
-    // MARK: - Card Container
-
-    // Small-caps style section header: recedes so the values lead the eye.
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .scaledFont(.caption, weight: .semibold)
-            .foregroundStyle(.secondary)
-            .textCase(.uppercase)
-    }
-
-    private func sectionCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) { content() }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
     }
 
     // MARK: - Card Content (protocol-specific ordering)
@@ -98,9 +114,9 @@ struct PortDetailView: View {
     private var cardContent: some View {
         switch port.primaryProtocol {
         case .charging:
-            sectionCard { powerSection }
-            if !powerHistory.isEmpty {
-                sectionCard { powerChart }
+            powerSection
+            if PortPowerGraph.isShown(history: powerHistory) {
+                powerChart
             }
             if port.portType != .magSafe {
                 connectionsCard
@@ -109,13 +125,13 @@ struct PortDetailView: View {
                 // unknown one, so the whole card is skipped rather than shown
                 // with a guessed state.
                 if !reducedDetail {
-                    sectionCard { laneInfoSection }
+                    laneInfoSection
                 }
                 if let cap = port.thunderboltCapability {
-                    sectionCard { thunderboltSection(capability: cap, link: port.thunderboltLink) }
+                    thunderboltSection(capability: cap, link: port.thunderboltLink)
                 }
                 if let cable = port.cable {
-                    sectionCard { cableSection(cable) }
+                    cableSection(cable)
                 }
             }
 
@@ -125,17 +141,17 @@ struct PortDetailView: View {
             }
             connectionsCard
             if !reducedDetail {
-                sectionCard { laneInfoSection }
+                laneInfoSection
             }
             if let cap = port.thunderboltCapability {
-                sectionCard { thunderboltSection(capability: cap, link: port.thunderboltLink) }
+                thunderboltSection(capability: cap, link: port.thunderboltLink)
             }
             if let cable = port.cable {
-                sectionCard { cableSection(cable) }
+                cableSection(cable)
             }
-            sectionCard { powerSection }
-            if !powerHistory.isEmpty {
-                sectionCard { powerChart }
+            powerSection
+            if PortPowerGraph.isShown(history: powerHistory) {
+                powerChart
             }
 
         case .thunderbolt:
@@ -144,61 +160,61 @@ struct PortDetailView: View {
             } else if port.displayWidth > 0 && port.displayHeight > 0 {
                 // Display with no USB device (e.g. a pure DP monitor): the
                 // resolution still gets a card rather than floating loose.
-                sectionCard { displayResolutionRow }
+                WhatXGroupedCard("Display") { displayResolutionRow }
             }
             if dpTransport != nil || !port.dpTunnelLinkRate.isEmpty {
-                sectionCard { displaySection(dpTransport) }
+                displaySection(dpTransport)
             }
             connectionsCard
             if let cap = port.thunderboltCapability {
-                sectionCard { thunderboltSection(capability: cap, link: port.thunderboltLink) }
+                thunderboltSection(capability: cap, link: port.thunderboltLink)
             }
             if !reducedDetail {
-                sectionCard { laneInfoSection }
+                laneInfoSection
             }
             if let cable = port.cable {
-                sectionCard { cableSection(cable) }
+                cableSection(cable)
             }
-            sectionCard { powerSection }
-            if !powerHistory.isEmpty {
-                sectionCard { powerChart }
+            powerSection
+            if PortPowerGraph.isShown(history: powerHistory) {
+                powerChart
             }
 
         case .displayPort:
             if let device = port.usbDevice {
                 deviceCardGroup(device)
             } else if port.displayWidth > 0 && port.displayHeight > 0 {
-                sectionCard { displayResolutionRow }
+                WhatXGroupedCard("Display") { displayResolutionRow }
             }
             if dpTransport != nil || !port.dpTunnelLinkRate.isEmpty {
-                sectionCard { displaySection(dpTransport) }
+                displaySection(dpTransport)
             }
             connectionsCard
             if !reducedDetail {
-                sectionCard { laneInfoSection }
+                laneInfoSection
             }
             if let cap = port.thunderboltCapability {
-                sectionCard { thunderboltSection(capability: cap, link: port.thunderboltLink) }
+                thunderboltSection(capability: cap, link: port.thunderboltLink)
             }
             if let cable = port.cable {
-                sectionCard { cableSection(cable) }
+                cableSection(cable)
             }
-            sectionCard { powerSection }
-            if !powerHistory.isEmpty {
-                sectionCard { powerChart }
+            powerSection
+            if PortPowerGraph.isShown(history: powerHistory) {
+                powerChart
             }
 
         case .idle:
             connectionsCard
             if !reducedDetail {
-                sectionCard { laneInfoSection }
+                laneInfoSection
             }
             if let cap = port.thunderboltCapability {
-                sectionCard { thunderboltSection(capability: cap, link: port.thunderboltLink) }
+                thunderboltSection(capability: cap, link: port.thunderboltLink)
             }
-            sectionCard { powerSection }
-            if !powerHistory.isEmpty {
-                sectionCard { powerChart }
+            powerSection
+            if PortPowerGraph.isShown(history: powerHistory) {
+                powerChart
             }
         }
     }
@@ -217,15 +233,12 @@ struct PortDetailView: View {
     //
     // Each card owns its own chrome and is only ever present here because
     // its builder had something to show, so this stays unwrapped rather
-    // than going through sectionCard (which would draw a visible empty box
-    // around nothing).
+    // than going inside a WhatXGroupedCard (which would draw a visible
+    // empty box around nothing).
     @ViewBuilder
     private func deviceCardGroup(_ device: USBDeviceInfo) -> some View {
         let pluginCards = PluginRegistry.shared.deviceTreeBuilders.compactMap { $0(port) }
-        sectionCard {
-            deviceSection(device, pluginCardsEmpty: pluginCards.isEmpty)
-            displayResolutionRow
-        }
+        deviceSection(device, pluginCardsEmpty: pluginCards.isEmpty)
         ForEach(Array(pluginCards.enumerated()), id: \.offset) { _, card in
             card
         }
@@ -234,33 +247,26 @@ struct PortDetailView: View {
     // MARK: - Device
 
     private func deviceSection(_ device: USBDeviceInfo, pluginCardsEmpty: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            sectionHeader("Device")
-
-            HStack {
-                Text(device.productName)
-                    .scaledFont(.body, weight: .medium)
-                Spacer()
-                if !device.vendorName.isEmpty {
-                    Text(device.vendorName)
-                        .scaledFont(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+        WhatXGroupedCard("Device") {
+            WhatXLabelRow("Name", value: device.productName)
+            if !device.vendorName.isEmpty {
+                WhatXLabelRow("Maker", value: device.vendorName)
             }
-
-            HStack(spacing: 12) {
-                if let speed = device.speed {
-                    LabeledValue(label: "Speed", value: speed.label)
-                }
-                if !device.usbVersion.isEmpty {
-                    LabeledValue(label: "Version", value: device.usbVersion)
-                }
-                if let deviceClass = device.deviceClass {
-                    LabeledValue(label: "Type", value: deviceClass.label)
-                }
-                if device.currentDraw > 0 {
-                    LabeledValue(label: "Power Draw", value: "\(device.currentDraw) mA")
-                }
+            if let speed = device.speed {
+                WhatXLabelRow("Speed", value: speed.label)
+            }
+            if !device.usbVersion.isEmpty {
+                WhatXLabelRow("Version", value: device.usbVersion)
+            }
+            if let deviceClass = device.deviceClass {
+                WhatXLabelRow("Type", value: deviceClass.label)
+            }
+            if device.currentDraw > 0 {
+                WhatXLabelRow("Power Draw", value: "\(device.currentDraw) mA")
+            }
+            displayResolutionRow
+            if let serial = device.serialNumber {
+                WhatXLabelRow("Serial", value: serial, color: WhatXColor.text2, monospaced: true)
             }
 
             // A live TB link enumerates its own USB2 companion endpoint (or a
@@ -275,22 +281,7 @@ struct PortDetailView: View {
             // with thunderboltSection after deviceSection. If that ordering
             // ever changes, "below" here is wrong.
             if Self.isUSB2SpeedOnLiveThunderboltLink(speed: device.speed, hasLiveThunderboltLink: port.hasLiveThunderboltLink) {
-                Text("This is the device's own USB speed, not the connection's. Data runs over the Thunderbolt link below.")
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let serial = device.serialNumber {
-                HStack {
-                    Text("Serial")
-                        .scaledFont(.footnote)
-                        .foregroundStyle(.tertiary)
-                    Text(serial)
-                        .scaledFont(size: 12, design: .monospaced)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                WhatXCardNote("This is the device's own USB speed, not the connection's. Data runs over the Thunderbolt link below.")
             }
 
             // Free-tier count of the devices behind this one. Hidden when a
@@ -301,16 +292,14 @@ struct PortDetailView: View {
             // merely registered, so a locked user (whose builder returns nil)
             // still sees the count instead of neither.
             if port.additionalDeviceCount > 0, pluginCardsEmpty {
-                Text(Self.additionalDeviceLabel(count: port.additionalDeviceCount))
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
+                WhatXCardNote(Self.additionalDeviceLabel(count: port.additionalDeviceCount))
             }
         }
     }
 
     // The count already excludes hubs (PortState.additionalDeviceCount).
     static func additionalDeviceLabel(count: Int) -> String {
-        "+\(count) more"
+        "+\(count) More"
     }
 
     // True when the enumerated USB device is USB2-speed (<= 480 Mbps) while
@@ -333,10 +322,7 @@ struct PortDetailView: View {
     @ViewBuilder
     private var displayResolutionRow: some View {
         if port.displayWidth > 0 && port.displayHeight > 0 {
-            LabeledValue(
-                label: "Native Resolution",
-                value: "\(port.displayWidth) x \(port.displayHeight)"
-            )
+            WhatXLabelRow("Native Resolution", value: "\(port.displayWidth) x \(port.displayHeight)")
         }
     }
 
@@ -358,41 +344,30 @@ struct PortDetailView: View {
     private func displaySection(_ dp: LiveTransport?) -> some View {
         let linkRate = Self.displayLinkRateText(liveDataRate: dp?.dataRate ?? "", dpTunnelLinkRate: port.dpTunnelLinkRate)
 
-        VStack(alignment: .leading, spacing: 4) {
-            sectionHeader("Display link")
-
-            HStack(spacing: 12) {
-                if !linkRate.isEmpty {
-                    LabeledValue(label: "Link rate", value: linkRate)
-                }
-                if let dp, dp.maxLaneCount > 0 {
-                    LabeledValue(label: "Lanes", value: "\(dp.laneCount) of \(dp.maxLaneCount)")
-                }
-                // dpTunnelLinkRate only ever comes from a DP link tunnelled
-                // over CIO, so the no-live-transport case is tunnelled by
-                // definition -- the "?? true" default only applies then.
-                LabeledValue(
-                    label: "Connection",
-                    value: (dp?.tunneled ?? true) ? "Tunnelled (Thunderbolt)" : "Native DP Alt Mode"
-                )
+        WhatXGroupedCard("Display Link") {
+            if !linkRate.isEmpty {
+                WhatXLabelRow("Link Rate", value: linkRate)
             }
+            if let dp, dp.maxLaneCount > 0 {
+                WhatXLabelRow("Lanes", value: "\(dp.laneCount) of \(dp.maxLaneCount)")
+            }
+            // dpTunnelLinkRate only ever comes from a DP link tunnelled
+            // over CIO, so the no-live-transport case is tunnelled by
+            // definition -- the "?? true" default only applies then.
+            WhatXLabelRow("Connection", value: (dp?.tunneled ?? true) ? "Tunnelled (Thunderbolt)" : "Native DP Alt Mode")
 
-            // Second row only renders when there is something extra to say
-            // (multiple displays, a converter, or an MST hub in the chain).
-            // These all come from the live transport node, so there is
-            // nothing to show here in the no-live-transport fallback case.
-            if let dp, dp.sinkCount > 1 || !dp.dfpType.isEmpty || !dp.branchDevice.isEmpty {
-                HStack(spacing: 12) {
-                    if dp.sinkCount > 1 {
-                        LabeledValue(label: "Displays", value: "\(dp.sinkCount)")
-                    }
-                    if !dp.dfpType.isEmpty {
-                        LabeledValue(label: "Converts to", value: dp.dfpType)
-                    }
-                    if !dp.branchDevice.isEmpty {
-                        LabeledValue(label: "Via", value: dp.branchDevice)
-                    }
-                }
+            // Only when there is something extra to say (multiple displays,
+            // a converter, or an MST hub in the chain). These all come from
+            // the live transport node, so there is nothing to show here in
+            // the no-live-transport fallback case.
+            if let dp, dp.sinkCount > 1 {
+                WhatXLabelRow("Displays", value: "\(dp.sinkCount)")
+            }
+            if let dp, !dp.dfpType.isEmpty {
+                WhatXLabelRow("Converts To", value: dp.dfpType)
+            }
+            if let dp, !dp.branchDevice.isEmpty {
+                WhatXLabelRow("Via", value: dp.branchDevice)
             }
         }
     }
@@ -415,7 +390,7 @@ struct PortDetailView: View {
     @ViewBuilder
     private var connectionsCard: some View {
         if let t = port.transports, t.hasData {
-            sectionCard { connectionsSection(t) }
+            connectionsSection(t)
         }
     }
 
@@ -424,44 +399,38 @@ struct PortDetailView: View {
     // from the port controller. Surfaces a blocked transport (the usual cause
     // of "my dock's USB doesn't work") that the lane bars alone can't explain.
     private func connectionsSection(_ t: PortTransports) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionHeader("Connections")
-
+        WhatXGroupedCard("Connections") {
             if !t.provisioned.isEmpty {
-                transportChips(t.provisioned, color: .green)
+                WhatXCardRow {
+                    transportChips(t.provisioned, color: WhatXColor.green, tint: WhatXColor.greenTint)
+                }
             }
 
             if !t.tunnelProvisioned.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Tunnelled over Thunderbolt")
-                        .scaledFont(.footnote)
-                        .foregroundStyle(.tertiary)
-                    transportChips(t.tunnelProvisioned, color: .blue)
+                WhatXCardRow {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Tunnelled Over Thunderbolt")
+                            .whatXFont(.small)
+                            .foregroundStyle(WhatXColor.text2)
+                        transportChips(t.tunnelProvisioned, color: WhatXColor.blue, tint: WhatXColor.blueTint)
+                    }
                 }
             }
 
             if !t.unauthorized.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "lock.fill")
-                        .scaledFont(size: 11, weight: .medium)
-                        .foregroundStyle(.orange)
-                    Text("\(t.unauthorized.map(Self.transportLabel).joined(separator: ", ")) blocked by macOS. Approve the device in Settings \u{203A} Privacy & Security \u{203A} Allow accessories.")
-                        .scaledFont(.footnote)
-                        .foregroundStyle(.orange)
-                }
+                WhatXCardNote(
+                    "\(t.unauthorized.map(Self.transportLabel).joined(separator: ", ")) blocked by macOS. Approve the device in Settings \u{203A} Privacy & Security \u{203A} Allow accessories.",
+                    systemImage: "lock.fill",
+                    color: WhatXColor.orange
+                )
             }
         }
     }
 
-    private func transportChips(_ names: [String], color: Color) -> some View {
+    private func transportChips(_ names: [String], color: Color, tint: Color) -> some View {
         HStack(spacing: 6) {
             ForEach(names, id: \.self) { name in
-                Text(Self.transportLabel(name))
-                    .scaledFont(.caption, weight: .medium)
-                    .foregroundStyle(color)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(color.opacity(0.12), in: Capsule())
+                WhatXPill(Self.transportLabel(name), foreground: color, tint: tint)
             }
         }
     }
@@ -482,102 +451,75 @@ struct PortDetailView: View {
     // MARK: - Lanes + Stats (combined)
 
     private var laneInfoSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            sectionHeader("Link activity")
-            LaneBar(
-                label: "Lane 0",
-                state: port.lane0,
-                tbLink: port.thunderboltLink,
-                liveTransports: port.liveTransports,
-                dpLinkRate: port.dpLinkRate
-            )
-            LaneBar(
-                label: "Lane 1",
-                state: port.lane1,
-                tbLink: port.thunderboltLink,
-                liveTransports: port.liveTransports,
-                dpLinkRate: port.dpLinkRate
-            )
-            USB2Bar(active: port.usb2Active)
+        WhatXGroupedCard("Link Activity") {
+            WhatXCardRow {
+                VStack(alignment: .leading, spacing: 4) {
+                    LaneBar(
+                        label: "Lane 0",
+                        state: port.lane0,
+                        tbLink: port.thunderboltLink,
+                        liveTransports: port.liveTransports,
+                        dpLinkRate: port.dpLinkRate
+                    )
+                    LaneBar(
+                        label: "Lane 1",
+                        state: port.lane1,
+                        tbLink: port.thunderboltLink,
+                        liveTransports: port.liveTransports,
+                        dpLinkRate: port.dpLinkRate
+                    )
+                    USB2Bar(active: port.usb2Active)
+                }
+            }
 
             if let stats = port.portStats {
-                statsLine(stats)
-                    .padding(.top, 2)
+                statsRows(stats)
             }
 
             if let health = port.health {
-                healthRow(health)
-                    .padding(.top, 2)
+                WhatXLabelRow("Port Health") { healthBadge(health) }
                 if health.liquidDetected {
-                    Text(health.mitigationsActive
+                    WhatXCardNote(health.mitigationsActive
                         ? "macOS has limited this port to prevent liquid damage. Disconnect and let it dry."
                         : "Liquid detected on this port. Disconnect and let it dry.")
-                        .scaledFont(.footnote)
-                        .foregroundStyle(.secondary)
                 }
             }
         }
     }
 
-    private func statsLine(_ stats: PortStatistics) -> some View {
-        // Raw, unadjusted lifetime counters from the USB host controller. These can
-        // differ from the health badge above: the badge reads the HPM overcurrent
-        // counter and is adjusted by any acknowledgement, whereas this line is the
-        // factual all-time total and is shown as-is.
+    // Raw, unadjusted lifetime counters from the USB host controller. These can
+    // differ from the health badge: the badge reads the HPM overcurrent
+    // counter and is adjusted by any acknowledgement, whereas these rows are
+    // the factual all-time totals and are shown as-is.
+    @ViewBuilder
+    private func statsRows(_ stats: PortStatistics) -> some View {
         let errorCount = stats.overcurrentCount + stats.linkErrorCount
             + stats.enumerationFailureCount + stats.addressFailureCount
-
-        return HStack(spacing: 4) {
-            Text("Lifetime:")
-                .scaledFont(.footnote)
-                .foregroundStyle(.tertiary)
-            Text("\(stats.connectCount) connections")
-                .scaledFont(.footnote)
-                .foregroundStyle(.secondary)
-            // Remote wake is a normal event (the device woke the Mac), not a
-            // fault, so it gets its own clause rather than joining errorSummary.
-            if stats.remoteWakeCount > 0 {
-                Text("\u{00B7}")
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.tertiary)
-                Text("\(stats.remoteWakeCount) remote wakes")
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Text("\u{00B7}")
-                .scaledFont(.footnote)
-                .foregroundStyle(.tertiary)
-            Text(errorSummary(stats, total: errorCount))
-                .scaledFont(.footnote)
-                .foregroundColor(errorCount > 0 ? .orange : .gray)
+        WhatXLabelRow("Lifetime Connections", value: "\(stats.connectCount)")
+        // Remote wake is a normal event (the device woke the Mac), not a
+        // fault, so it gets its own row rather than joining errorSummary.
+        if stats.remoteWakeCount > 0 {
+            WhatXLabelRow("Remote Wakes", value: "\(stats.remoteWakeCount)")
         }
+        WhatXLabelRow("Lifetime Errors", value: errorSummary(stats, total: errorCount), color: errorCount > 0 ? WhatXColor.orange : nil)
     }
 
     private func errorSummary(_ stats: PortStatistics, total: Int) -> String {
-        if total == 0 { return "No errors" }
+        if total == 0 { return "No Errors" }
         var parts: [String] = []
         if stats.linkErrorCount > 0 {
-            parts.append("\(stats.linkErrorCount) link")
+            parts.append("\(stats.linkErrorCount) Link")
         }
         if stats.overcurrentCount > 0 {
-            parts.append("\(stats.overcurrentCount) overcurrent")
+            parts.append("\(stats.overcurrentCount) Overcurrent")
         }
         if stats.enumerationFailureCount > 0 {
-            parts.append("\(stats.enumerationFailureCount) enum")
+            parts.append("\(stats.enumerationFailureCount) Enum")
         }
         if stats.addressFailureCount > 0 {
-            parts.append("\(stats.addressFailureCount) address")
+            parts.append("\(stats.addressFailureCount) Address")
         }
         return parts.joined(separator: ", ") + " error\(total > 1 ? "s" : "")"
-    }
-
-    private func healthRow(_ health: PortHealth) -> some View {
-        HStack(spacing: 6) {
-            Text("Port health:")
-                .scaledFont(.footnote)
-                .foregroundStyle(.tertiary)
-            healthBadge(health)
-        }
     }
 
     @ViewBuilder
@@ -589,7 +531,7 @@ struct PortDetailView: View {
         // the Flight Recorder card uses a separate weighted score) that more
         // plausibly point to a real problem. This avoids pushing anyone toward an
         // unnecessary repair over a single counter.
-        let (fill, textColor, label): (Color, Color, String) = {
+        let (tint, textColor, label): (Color, Color, String) = {
             // Subtract any acknowledged baseline. If the live counter is below it,
             // the controller's counter was reset and the baseline is stale, so show
             // the full count rather than hiding new faults.
@@ -604,26 +546,21 @@ struct PortDetailView: View {
             // Liquid is the most serious signal: a wet port can corrode, so it
             // leads, in red, above any counter.
             if health.liquidDetected {
-                return (.red, .red, "Liquid detected")
+                return (WhatXColor.redTint, WhatXColor.red, "Liquid Detected")
             }
             if ldcmError {
-                return (.orange, .orange, health.ldcmStatus)
+                return (WhatXColor.orangeTint, WhatXColor.orange, health.ldcmStatus)
             }
             if overcurrents >= 5 {
-                return (.red, .red, "Overcurrent \u{00D7}\(overcurrents)")
+                return (WhatXColor.redTint, WhatXColor.red, "Overcurrent \u{00D7}\(overcurrents)")
             }
             if overcurrents > 0 {
-                return (.orange, .orange, "Overcurrent \u{00D7}\(overcurrents)")
+                return (WhatXColor.orangeTint, WhatXColor.orange, "Overcurrent \u{00D7}\(overcurrents)")
             }
-            return (.green, .green, "OK")
+            return (WhatXColor.greenTint, WhatXColor.green, "OK")
         }()
 
-        Text(label)
-            .scaledFont(.footnote, weight: .medium)
-            .foregroundStyle(textColor)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(fill.opacity(0.12), in: Capsule())
+        WhatXPill(label, foreground: textColor, tint: tint)
     }
 
     // MARK: - Power Section
@@ -635,68 +572,56 @@ struct PortDetailView: View {
     }
 
     private var powerSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            sectionHeader("Power")
-
+        WhatXGroupedCard("Power") {
+            // Charging and full read in green; the deliberate battery-health
+            // hold reads in amber (informational); the generic "not charging"
+            // bucket reads neutral, since without a verified reason it may be
+            // benign (e.g. just topped off) and amber would over-alarm.
             if let status = chargingStatus, showsChargingStatus {
-                chargingStatusRow(status)
+                WhatXLabelRow("Status", value: chargingStatusText(status), color: chargingStatusColor(status))
             }
 
+            // Names the charger and its full advertised menu, so a 96W brick
+            // reads as 96W even when the battery is full and little is drawn.
             if let charger = port.charger {
-                chargerRow(charger)
+                WhatXLabelRow("Charger", value: Self.chargerNameText(charger))
+                if !charger.manufacturer.isEmpty {
+                    WhatXLabelRow("Maker", value: charger.manufacturer)
+                }
+                if let supports = Self.chargerSupportsText(charger) {
+                    WhatXLabelRow("Supports", value: supports)
+                }
             }
 
             if let power = port.power {
-                HStack {
-                    Text(WattsFormat.string(power.watts))
-                        .scaledFont(.title2, design: .rounded, weight: .semibold)
-                    Text("(\(formatAmps(power.current)) at \(formatVolts(power.voltage)))")
-                        .scaledFont(.subheadline)
-                        .foregroundStyle(.secondary)
+                WhatXLabelRow("Now", value: WattsFormat.string(power.watts))
+                WhatXLabelRow("Reading", value: "\(formatAmps(power.current)) at \(Self.formatVolts(power.voltage))")
+                // The PD contract comes from PowerOutDetails. SMC-only ports
+                // (no battery controller) report it as 0, so hide the row
+                // rather than show a misleading "0 V / 0 mA".
+                if power.configuredVoltage > 0 || power.configuredCurrent > 0 {
+                    WhatXLabelRow(
+                        "Contract",
+                        value: "\(Self.formatVolts(power.configuredVoltage)) / \(formatAmps(power.configuredCurrent))",
+                        annotation: power.contractIsEstimated ? "Estimated" : nil,
+                        annotationHelp: "This Mac does not publish this port's own contract; based on a live reading attributed to this port"
+                    )
                 }
-                HStack(spacing: 12) {
-                    // The PD contract comes from PowerOutDetails. SMC-only ports
-                    // (no battery controller) report it as 0, so hide the row
-                    // rather than show a misleading "0 V / 0 mA".
-                    if power.configuredVoltage > 0 || power.configuredCurrent > 0 {
-                        LabeledValue(
-                            label: "Contract",
-                            value: "\(formatVolts(power.configuredVoltage)) / \(formatAmps(power.configuredCurrent))",
-                            annotation: power.contractIsEstimated ? "Estimated" : nil,
-                            annotationHelp: "This Mac does not publish this port's own contract; based on a live reading attributed to this port"
-                        )
-                    }
-                    if power.vconnCurrent > 0 {
-                        LabeledValue(
-                            label: "VConn",
-                            value: "\(power.vconnCurrent) mA"
-                        )
-                    }
-                }
-                // A powered (active) cable draws current over VConn to run its
-                // e-marker chip. Purely factual: whether the cable is good or
-                // bad is WhatCable's call, not this app's.
+                // The current the port supplies over VConn to the cable's
+                // e-marker chip. Passive e-marked cables draw it too, so it
+                // says nothing about the cable type (that is the Cable card).
                 if power.vconnCurrent > 0 {
-                    Text("Active (powered) cable")
-                        .scaledFont(.footnote, weight: .medium)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                    WhatXLabelRow("VConn", value: "\(power.vconnCurrent) mA")
                 }
             } else if chargingStatus != nil, showsChargingStatus {
-                // The charging-status line above already explains this port's
-                // state (e.g. a charger on hold draws no battery current). Skip
-                // the "Not sourcing power" fallback so it doesn't contradict it.
+                // The Status row above already explains this port's state
+                // (e.g. a charger on hold draws no battery current). Skip the
+                // "Not Sourcing Power" fallback so it doesn't contradict it.
                 EmptyView()
             } else if !powerMeteringAvailable {
-                Text("Per-port power metering not reported on this Mac")
-                    .scaledFont(.subheadline)
-                    .foregroundStyle(.secondary)
+                WhatXCardNote("Per-port power metering not reported on this Mac")
             } else {
-                Text("Not sourcing power")
-                    .scaledFont(.subheadline)
-                    .foregroundStyle(.secondary)
+                WhatXCardNote("Not Sourcing Power")
             }
 
             // Pro rows (session energy). Outside the if/else above because the
@@ -708,87 +633,56 @@ struct PortDetailView: View {
                 Array(PluginRegistry.shared.powerRowBuilders.compactMap { $0(port) }.enumerated()),
                 id: \.offset
             ) { _, row in
+                // Each Pro row brings its own row chrome (WhatXLabelRow).
                 row
             }
-        }
-    }
-
-    // The Mac's charging status line. Charging and full read in green; the
-    // deliberate battery-health hold reads in amber (informational); the generic
-    // "not charging" bucket reads neutral grey, since without a verified reason
-    // it may be benign (e.g. just topped off) and amber would over-alarm.
-    private func chargingStatusRow(_ status: ChargingStatus) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Status")
-                .scaledFont(.footnote)
-                .foregroundStyle(.secondary)
-            Text(chargingStatusText(status))
-                .scaledFont(.subheadline, weight: .medium)
-                .foregroundStyle(chargingStatusColor(status))
         }
     }
 
     private func chargingStatusText(_ status: ChargingStatus) -> String {
         switch status {
         case .charging:        return "Charging"
-        case .fullyCharged:    return "Fully charged"
+        case .fullyCharged:    return "Fully Charged"
         case .onHoldForHealth: return "On hold to protect battery health"
-        case .notCharging:     return "Plugged in, not charging"
+        case .notCharging:     return "Plugged In, Not Charging"
         }
     }
 
     private func chargingStatusColor(_ status: ChargingStatus) -> Color {
         switch status {
-        case .charging, .fullyCharged: return .green
-        case .onHoldForHealth:         return .yellow
-        case .notCharging:             return .gray
+        case .charging, .fullyCharged: return WhatXColor.green
+        case .onHoldForHealth:         return WhatXColor.orange
+        case .notCharging:             return WhatXColor.text2
         }
     }
 
-    // Names the charger and shows its full advertised menu, so a 96W brick
-    // reads as 96W even when the battery is full and little is being drawn.
-    private func chargerRow(_ charger: ChargerInfo) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(charger.name)
-                    .scaledFont(.body, weight: .medium)
-                Spacer()
-                if !charger.manufacturer.isEmpty {
-                    Text(charger.manufacturer)
-                        .scaledFont(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if let menu = chargerMenuSummary(charger) {
-                Text(menu)
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
+    // The "Supports" row: "Up to 96 W (5 V · 9 V · 15 V · 20 V)". The
+    // wattage comes from the adapter, else the advertised menu; just the
+    // wattage when there is no menu, nil when there is nothing to show.
+    // The same name as the popover's Power In tile: a generic "pd charger"
+    // reads as "96W Charger".
+    nonisolated static func chargerNameText(_ charger: ChargerInfo) -> String {
+        ChargerDisplayName.name(for: charger)
     }
 
-    // "Supports up to 96 W (5 V · 9 V · 15 V · 20 V)". Falls back to just the
-    // wattage when no menu is advertised, or nil when there is nothing to show.
-    private func chargerMenuSummary(_ charger: ChargerInfo) -> String? {
+    nonisolated static func chargerSupportsText(_ charger: ChargerInfo) -> String? {
         let menuWatts = Int((charger.pdos.map(\.watts).max() ?? 0).rounded())
         let watts = charger.maxWatts > 0 ? charger.maxWatts : menuWatts
         let volts = charger.pdos
-            .map { $0.voltageMV }
+            .map(\.voltageMV)
             .sorted()
             .reduce(into: [Int]()) { unique, v in if !unique.contains(v) { unique.append(v) } }
-            .map { formatVolts($0) }
-
-        if volts.isEmpty {
-            return watts > 0 ? "Supports up to \(watts) W" : nil
-        }
-        let prefix = watts > 0 ? "Supports up to \(watts) W" : "Supports"
-        return "\(prefix) (\(volts.joined(separator: " \u{00B7} ")))"
+            .map(formatVolts)
+        let wattage = watts > 0 ? "Up to \(watts) W" : nil
+        guard !volts.isEmpty else { return wattage }
+        let list = volts.joined(separator: " \u{00B7} ")
+        return wattage.map { "\($0) (\(list))" } ?? list
     }
 
     // Converts millivolts to a human-readable volts string, e.g. 5234 -> "5.2 V", 5000 -> "5 V".
     // The whole-number check runs on the FORMATTED value: 4960 mV formats to
     // "5.0", which must render as "5 V", not "5.0 V".
-    private func formatVolts(_ millivolts: Int) -> String {
+    nonisolated private static func formatVolts(_ millivolts: Int) -> String {
         "\(WattsFormat.oneDecimalTrimmed(Double(millivolts) / 1000.0)) V"
     }
 
@@ -805,69 +699,21 @@ struct PortDetailView: View {
 
     // MARK: - Power Chart
 
+    // This port's last minute of readings, in the popover's graph card. The
+    // readings clear when the port goes idle, so the card only shows while
+    // a device is connected.
     private var powerChart: some View {
-        // Compute scale values once so both .chartYScale and .chartYAxis use the same range.
-        // Small range (<=2 W): keep one-decimal precision so 0.5-steps show.
-        // Larger range: round ceiling up to the next even number so mid is
-        // always a whole watt and integer labels are used.
-        let maxSample = powerHistory.map(\.watts).max() ?? 0
-        let rawCeil = max(1.0, ceil(maxSample))
-        let ceiling: Double = rawCeil <= 2.0 ? rawCeil : (rawCeil.truncatingRemainder(dividingBy: 2) == 0 ? rawCeil : rawCeil + 1)
-        let mid = ceiling / 2
-        let fmt = ceiling <= 2.0 ? "%.1fW" : "%.0fW"
-
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("Power (60s)")
-            Chart(powerHistory.indices, id: \.self) { index in
-                let sample = powerHistory[index]
-                AreaMark(
-                    x: .value("Time", index),
-                    y: .value("Watts", sample.watts)
-                )
-                .foregroundStyle(
-                    .linearGradient(
-                        colors: [
-                            chartTint.opacity(port.isActive ? 0.25 : 0.05),
-                            chartTint.opacity(0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .interpolationMethod(.catmullRom)
-                LineMark(
-                    x: .value("Time", index),
-                    y: .value("Watts", sample.watts)
-                )
-                .foregroundStyle(chartTint.opacity(port.isActive ? 0.7 : 0.2))
-                .interpolationMethod(.catmullRom)
-            }
-            .chartXAxis(.hidden)
-            .chartYScale(domain: 0...ceiling)
-            .chartYAxis {
-                // 3 ticks: 0, mid, ceiling -- all within the pinned 0...ceiling domain.
-                AxisMarks(position: .leading, values: [0, mid, ceiling]) { value in
-                    AxisValueLabel {
-                        if let w = value.as(Double.self) {
-                            Text(String(format: fmt, locale: .current, w))
-                                .scaledFont(size: 12)
-                        }
-                    }
-                }
-            }
-            // Grow the plot with the font scale so the three Y-axis labels keep
-            // their spacing instead of overlapping (or Charts dropping a tick) at
-            // larger sizes. Only grow, never shrink: the tick count is fixed at 3,
-            // so a shorter plot at sub-1.0 scales would crowd them.
-            .frame(height: 40 * max(1, fontScale))
-            .overlay {
-                if !port.isActive && !powerHistory.isEmpty {
-                    Text("disconnected")
-                        .scaledFont(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
+        let graph = PortPowerGraph(history: powerHistory, nowWatts: port.power?.watts)
+        return WhatXSparklineCard(
+            title: graph.title,
+            average: graph.average,
+            values: powerHistory.map(\.watts),
+            floor: 2,
+            line: WhatXColor.blue,
+            area: WhatXColor.blueTint,
+            columns: graph.columns,
+            accessibilityLabel: graph.accessibilityLabel
+        )
     }
 
     // MARK: - Thunderbolt
@@ -876,14 +722,12 @@ struct PortDetailView: View {
         capability: ThunderboltCapability,
         link: ThunderboltLinkState?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            sectionHeader("Thunderbolt")
-
+        WhatXGroupedCard("Thunderbolt") {
             // Name the connected device when its TB controller reports one.
             // Same corroboration as the link row below: a stale registry
             // value can carry a device name for a device that left long ago.
             if let link, port.hasLiveThunderboltLink, let name = tbDeviceLabel(link) {
-                LabeledValue(label: "Connected", value: name)
+                WhatXLabelRow("Connected", value: name)
             }
 
             // Current negotiated link. macOS can leave a stale link trained
@@ -892,21 +736,30 @@ struct PortDetailView: View {
             // actually trained as Thunderbolt; otherwise show no active link.
             if let link, port.hasLiveThunderboltLink {
                 let lanes = formatLanes(tx: link.txLanes, rx: link.rxLanes)
-                LabeledValue(
-                    label: "Current link",
-                    value: "\(link.generation.label), \(lanes), \(link.totalGbps) Gbps"
-                )
+                WhatXLabelRow("Current Link", value: "\(link.generation.label), \(lanes), \(link.totalGbps) Gbps")
             } else {
-                LabeledValue(label: "Current link", value: "No active link")
+                WhatXLabelRow("Current Link", value: "No Active Link")
             }
 
             // Port ceiling, regardless of what is currently connected
-            let maxLanes = capability.maxLanes > 1 ? "dual-lane" : "single-lane"
-            LabeledValue(
-                label: "Port supports",
-                value: "Up to \(capability.maxGeneration.label), \(maxLanes) (\(capability.maxGeneration.perLaneGbps) Gbps/lane)"
-            )
+            ForEach(Self.portSupportsRows(
+                generationLabel: capability.maxGeneration.label,
+                maxLanes: capability.maxLanes,
+                perLaneGbps: capability.maxGeneration.perLaneGbps
+            ), id: \.label) { row in
+                WhatXLabelRow(row.label, value: row.value)
+            }
         }
+    }
+
+    // The port's ceiling as two rows ("Up to TB5, Dual-Lane", then "Per
+    // Lane: 40 Gbps"), so neither wraps mid-value.
+    nonisolated static func portSupportsRows(generationLabel: String, maxLanes: Int, perLaneGbps: Int) -> [(label: String, value: String)] {
+        let lanes = maxLanes > 1 ? "Dual-Lane" : "Single-Lane"
+        return [
+            (label: "Port Supports", value: "Up to \(generationLabel), \(lanes)"),
+            (label: "Per Lane", value: "\(perLaneGbps) Gbps")
+        ]
     }
 
     // Combines TB vendor + model into a single label, e.g. "CalDigit TS3 Plus".
@@ -920,7 +773,7 @@ struct PortDetailView: View {
 
     private func formatLanes(tx: Int, rx: Int) -> String {
         if tx == rx {
-            return tx > 1 ? "dual-lane" : "single-lane"
+            return tx > 1 ? "Dual-Lane" : "Single-Lane"
         }
         return "\(tx)TX/\(rx)RX"
     }
@@ -928,13 +781,10 @@ struct PortDetailView: View {
     // MARK: - Cable
 
     private func cableSection(_ cable: CableInfo) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            sectionHeader("Cable")
-            HStack(spacing: 12) {
-                LabeledValue(label: "Type", value: cable.productType)
-                if cable.pdRevision > 0 {
-                    LabeledValue(label: "PD Revision", value: "\(cable.pdRevision).0")
-                }
+        WhatXGroupedCard("Cable") {
+            WhatXLabelRow("Type", value: cable.productType)
+            if cable.pdRevision > 0 {
+                WhatXLabelRow("PD Revision", value: "\(cable.pdRevision).0")
             }
         }
     }
@@ -978,11 +828,11 @@ struct LaneBar: View {
                 .frame(width: 6, height: 6)
 
             Text(label)
-                .scaledFont(size: 12, design: .monospaced)
-                .foregroundStyle(.secondary)
+                .whatXFont(.detail, design: .monospaced)
+                .foregroundStyle(WhatXColor.text2)
                 .frame(width: 54 * fontScale, alignment: .trailing)
 
-            RoundedRectangle(cornerRadius: 5)
+            RoundedRectangle(cornerRadius: WhatXMetrics.barRadius, style: .continuous)
                 .fill(barFill)
                 .frame(height: 22 * fontScale)
                 .overlay {
@@ -993,11 +843,11 @@ struct LaneBar: View {
                                 .foregroundStyle(barTextColor)
                         }
                         Text(barLabel)
-                            .scaledFont(size: 12, weight: .medium)
+                            .whatXFont(.detail, weight: .medium)
                             .foregroundStyle(barTextColor)
                         if let lt = liveTransport, lt.tunneled {
-                            Text("tunnel")
-                                .scaledFont(size: 12, weight: .medium)
+                            Text("Tunnel")
+                                .whatXFont(.detail, weight: .medium)
                                 .foregroundStyle(barTextColor.opacity(0.5))
                         }
                     }
@@ -1010,30 +860,31 @@ struct LaneBar: View {
 
     private var powerIndicatorColor: Color {
         guard state.transport != .idle else { return .clear }
-        return isLanePowered ? .green : .gray.opacity(0.3)
+        return isLanePowered ? WhatXColor.green : WhatXColor.fill
     }
 
     // Muted tinted fill instead of solid color
     private var barFill: Color {
         // A blocked USB lane is a warning state -- amber fill, not healthy green.
-        if isRestricted { return .orange.opacity(isLanePowered ? 0.12 : 0.06) }
-        let opacity = isLanePowered ? 0.12 : 0.06
+        // A sleeping lane keeps its hue at half strength.
+        let strength = isLanePowered ? 1.0 : 0.5
+        if isRestricted { return WhatXColor.orangeTint.opacity(strength) }
         switch state.transport {
-        case .thunderbolt: return .blue.opacity(opacity)
-        case .displayPort: return .orange.opacity(opacity)
-        case .usb: return .green.opacity(opacity)
-        case .idle: return Color.primary.opacity(0.04)
+        case .thunderbolt: return WhatXColor.blueTint.opacity(strength)
+        case .displayPort: return WhatXColor.purpleTint.opacity(strength)
+        case .usb: return WhatXColor.blueTint.opacity(strength)
+        case .idle: return WhatXColor.fill
         }
     }
 
     // Colored text on muted background instead of white on solid
     private var barTextColor: Color {
         // A blocked lane is a warning state -- amber text matches the amber fill.
-        if isRestricted { return .orange }
+        if isRestricted { return WhatXColor.orange }
         switch state.transport {
-        case .thunderbolt: return .blue
-        case .displayPort: return .orange
-        case .usb: return .green
+        case .thunderbolt: return WhatXColor.blue
+        case .displayPort: return WhatXColor.purple
+        case .usb: return WhatXColor.blue
         case .idle: return .clear
         }
     }
@@ -1102,18 +953,18 @@ struct USB2Bar: View {
         HStack(spacing: 6) {
             Color.clear.frame(width: 6, height: 6)
             Text("USB2")
-                .scaledFont(size: 12, design: .monospaced)
-                .foregroundStyle(.secondary)
+                .whatXFont(.detail, design: .monospaced)
+                .foregroundStyle(WhatXColor.text2)
                 .frame(width: 54 * fontScale, alignment: .trailing)
 
-            RoundedRectangle(cornerRadius: 5)
-                .fill(active ? Color.green.opacity(0.12) : Color.primary.opacity(0.04))
+            RoundedRectangle(cornerRadius: WhatXMetrics.barRadius, style: .continuous)
+                .fill(active ? WhatXColor.blueTint : WhatXColor.fill)
                 .frame(height: 22 * fontScale)
                 .overlay {
                     if active {
                         Text("480 Mbps")
-                            .scaledFont(size: 12, weight: .medium)
-                            .foregroundStyle(.green)
+                            .whatXFont(.detail, weight: .medium)
+                            .foregroundStyle(WhatXColor.blue)
                     }
                 }
         }
@@ -1121,31 +972,3 @@ struct USB2Bar: View {
 }
 
 // MARK: - Helpers
-
-struct LabeledValue: View {
-    let label: String
-    let value: String
-    // Optional short marker next to the label (e.g. "Estimated"), with a
-    // tooltip explaining it. nil hides the marker entirely.
-    var annotation: String? = nil
-    var annotationHelp: String = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Text(label)
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
-                if let annotation {
-                    Text(annotation)
-                        .scaledFont(.footnote)
-                        .foregroundStyle(.tertiary)
-                        .help(annotationHelp)
-                }
-            }
-            Text(value)
-                .scaledFont(.subheadline, weight: .medium)
-                .foregroundStyle(.primary)
-        }
-    }
-}

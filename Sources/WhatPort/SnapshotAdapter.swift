@@ -83,7 +83,8 @@ enum SnapshotAdapter {
                     systemCurrentIn: cp.systemCurrentIn,
                     isCharging: cp.isCharging,
                     fullyCharged: cp.fullyCharged,
-                    notChargingReason: cp.notChargingReason
+                    notChargingReason: cp.notChargingReason,
+                    batteryInstalled: cp.batteryInstalled
                 )
             },
             chargerIdentity: snapshot.chargerIdentity.map { ci in

@@ -19,81 +19,52 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Settings
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Settings")
-                    .scaledFont(.title3, weight: .semibold)
+                    .whatXFont(.title)
+                    .padding(.horizontal, 4)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Launch at Login", isOn: $launchAtLogin)
-                        .toggleStyle(.switch)
-                        .scaledFont(.body)
+                WhatXGroup {
+                    WhatXGroupRow(isFirst: true) {
+                        switchRow(
+                            "Launch at Login",
+                            caption: "Keeps recording running, and restarts WhatPort if it's stopped unexpectedly (for example, when macOS quits it to free memory). A normal Quit still quits. Turn this off to stop it relaunching.",
+                            isOn: $launchAtLogin
+                        )
                         .onChange(of: launchAtLogin) { _, newValue in
                             setLaunchAtLogin(newValue)
                         }
-
-                    Text("Keeps recording running, and restarts WhatPort if it's stopped unexpectedly (for example, when macOS quits it to free memory). A normal Quit still quits. Turn this off to stop it relaunching.")
-                        .scaledFont(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Show in Dock", isOn: $settings.windowMode)
-                        .toggleStyle(.switch)
-                        .scaledFont(.body)
-
-                    Text("Runs WhatPort as a normal app with a Dock icon and a window, instead of living in the menu bar. Closing the window quits the app.")
-                        .scaledFont(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    // Disabled in window mode: there is no menu bar item to badge.
-                    // macOS dims a disabled control's own label, so no manual
-                    // opacity here (that would double-dim the caption below).
-                    Toggle("Show port count in menu bar", isOn: $settings.showPortCount)
-                        .toggleStyle(.switch)
-                        .scaledFont(.body)
-                        .disabled(settings.windowMode)
-
-                    Text("Shows the active/total port count next to the menu bar icon. Turn it off for an icon only.")
-                        .scaledFont(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                // On the row, not the Toggle: a disabled control is a shaky place
-                // to hang a tooltip, and the row is what the user hovers.
-                .help(settings.windowMode ? "Only applies in menu bar mode." : "")
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Font size")
-                            .scaledFont(.body)
-                        Spacer()
-                        Text(verbatim: "\(Int((fontScale.fontSize * 100).rounded()))%")
-                            .scaledFont(.body)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 8) {
-                        Image(systemName: "textformat.size.smaller")
-                            .scaledFont(.body)
-                            .foregroundStyle(.secondary)
-                        Slider(value: $fontScale.fontSize, in: FontScaleStore.range, step: 0.1)
-                        Image(systemName: "textformat.size.larger")
-                            .scaledFont(.body)
-                            .foregroundStyle(.secondary)
                     }
 
-                    Text("Resizes text across every panel. Useful on high-resolution displays where the default text feels small.")
-                        .scaledFont(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    WhatXGroupRow {
+                        switchRow(
+                            "Show in Dock",
+                            caption: "Runs WhatPort as a normal app with a Dock icon and a window, instead of living in the menu bar. Closing the window quits the app.",
+                            isOn: $settings.windowMode
+                        )
+                    }
+
+                    WhatXGroupRow {
+                        // Disabled in window mode: there is no menu bar item to badge.
+                        switchRow(
+                            "Show Port Count in Menu Bar",
+                            caption: "Shows the active/total port count next to the menu bar icon. Turn it off for an icon only.",
+                            isOn: $settings.showPortCount,
+                            disabled: settings.windowMode
+                        )
+                        // On the row, not the Toggle: a disabled control is a shaky place
+                        // to hang a tooltip, and the row is what the user hovers.
+                        .help(settings.windowMode ? "Only applies in menu bar mode." : "")
+                    }
+
+                    WhatXGroupRow {
+                        fontSizeRow
+                    }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
+            .padding(.horizontal, WhatXMetrics.panelPadding)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
 
             Spacer()
 
@@ -106,17 +77,53 @@ struct SettingsView: View {
             }
 
             // About
-            Divider()
+            WhatXSeparator()
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("WhatPort")
-                    .scaledFont(.subheadline, weight: .medium)
+                    .whatXFont(.body, weight: .medium)
                 Text("Version \(appVersion)")
-                    .scaledFont(.footnote)
-                    .foregroundStyle(.secondary)
+                    .whatXFont(.detail)
+                    .foregroundStyle(WhatXColor.text2)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
+        }
+    }
+
+    // Label and caption on the left, switch on the right: the WhatX settings
+    // row. labelsHidden keeps the title as the switch's accessibility label.
+    // The label dims by hand when disabled, since it is no longer the
+    // control's own (macOS only dims a control's built-in label).
+    private func switchRow(_ title: String, caption: String, isOn: Binding<Bool>, disabled: Bool = false) -> some View {
+        WhatXSwitchRow(title, caption: caption, isOn: isOn, disabled: disabled)
+    }
+
+    private var fontSizeRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Font Size")
+                    .whatXFont(.body)
+                Spacer()
+                Text(verbatim: "\(Int((fontScale.fontSize * 100).rounded()))%")
+                    .whatXFont(.body)
+                    .monospacedDigit()
+                    .foregroundStyle(WhatXColor.text2)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "textformat.size.smaller")
+                    .whatXFont(.body)
+                    .foregroundStyle(WhatXColor.text2)
+                Slider(value: $fontScale.fontSize, in: FontScaleStore.range, step: 0.1)
+                Image(systemName: "textformat.size.larger")
+                    .whatXFont(.body)
+                    .foregroundStyle(WhatXColor.text2)
+            }
+
+            Text("Resizes text across every panel. Useful on high-resolution displays where the default text feels small.")
+                .whatXFont(.small)
+                .foregroundStyle(WhatXColor.text2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

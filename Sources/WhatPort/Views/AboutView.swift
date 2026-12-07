@@ -23,15 +23,15 @@ struct AboutView: View {
 
             VStack(spacing: 3) {
                 Text("WhatPort")
-                    .scaledFont(.title2, weight: .semibold)
+                    .whatXFont(.largeTitle)
                 Text("Version \(appVersion) (\(buildNumber))")
-                    .scaledFont(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .whatXFont(.detail)
+                    .foregroundStyle(WhatXColor.text2)
             }
 
             Text("Real-time USB-C port status for your Mac.")
-                .scaledFont(.body)
-                .foregroundStyle(.secondary)
+                .whatXFont(.body)
+                .foregroundStyle(WhatXColor.text2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -39,11 +39,11 @@ struct AboutView: View {
                 Link("GitHub", destination: Self.gitHubURL)
                 Link("Website", destination: Self.websiteURL)
             }
-            .scaledFont(.body)
+            .whatXFont(.body)
 
             Text("\u{00A9} 2026 WhatPort")
-                .scaledFont(.footnote)
-                .foregroundStyle(.tertiary)
+                .whatXFont(.small)
+                .foregroundStyle(WhatXColor.text2)
         }
         .padding(24)
         .frame(width: 300)

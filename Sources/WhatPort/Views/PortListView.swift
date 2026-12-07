@@ -3,10 +3,11 @@ import WhatPortCore
 import WhatPortAppKit
 
 struct PortListView: View {
-    // Compact base width. Widens with the font scale (only grows, never shrinks
-    // below 320) so larger text gets room to breathe instead of truncating
-    // sooner. AppDelegate uses the same formula for the popover's initial size.
-    static let baseWidth: CGFloat = 320
+    // Compact base width for the one-port-per-row list. Widens with
+    // the font scale (only grows, never shrinks below 360) so larger text gets
+    // room to breathe instead of truncating sooner. The popover takes its
+    // size from this view's preferred content size.
+    static let baseWidth: CGFloat = 360
     static func width(forScale scale: Double) -> CGFloat {
         baseWidth * max(1, scale)
     }
@@ -14,6 +15,10 @@ struct PortListView: View {
     var portManager: PortManager
     var footerContext: FooterContext
     @State private var selectedPortID: Int?
+    // Measured heights that size the list view to its content.
+    @State private var topChromeHeight: CGFloat = 0
+    @State private var listHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -23,6 +28,9 @@ struct PortListView: View {
 
     // Drives the "update available" banner at the top of the list.
     @ObservedObject private var updates = UpdateChecker.shared
+
+    // The popover and window hosts get different surfaces (see body).
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,12 +50,25 @@ struct PortListView: View {
             }
         }
         .clipped()
+        #if DEBUG
+        .onAppear {
+            // Once per launch: a reopened popover keeps the user's own choice.
+            guard !DebugCapture.didShowPort,
+                  let id = DebugCapture.argument(after: "--show-port").flatMap(Int.init) else { return }
+            DebugCapture.didShowPort = true
+            selectedPortID = id
+        }
+        #endif
         .frame(width: Self.width(forScale: fontScale.fontSize))
-        // macOS 26 (Tahoe) renders NSPopover with a very translucent Liquid
-        // Glass material. On a dark desktop the content bleeds through and is
-        // hard to read (issue #1). Back the content with a thick material so
-        // text stays legible while keeping a subtle frosted look.
-        .background(.thickMaterial)
+        // Glass on macOS 26+, kept readable over a dark desktop (issue #1)
+        // by a material layer; see whatXPopoverSurface. Window mode keeps
+        // the square thick material.
+        .whatXPopoverSurface(inWindow: settings.windowMode)
+        // Full-contrast primary text: `.primary` below resolves to this
+        // explicit colour rather than the system label colour.
+        .foregroundStyle(WhatXColor.text)
+        // Every number in the popover lines up: monospaced digits throughout.
+        .monospacedDigit()
         .environment(\.fontScale, fontScale.fontSize)
     }
 
@@ -78,20 +99,71 @@ struct PortListView: View {
 
     // MARK: - List View
 
+    // Tallest the list view grows before its content scrolls, at 1x text.
+    // Measured 792.5 pt with the update banner, the tiles, the power card
+    // and a Ports card of one connected and three idle ports; 820 leaves
+    // room for a device name that wraps to two lines. The detail view
+    // takes the list's height (detailHeight).
+    static let maxListHeight: CGFloat = 820
+
+    // Room left on a screen for the popover's arrow and outer inset.
+    static let screenMargin: CGFloat = 60
+
+    // The list cap scaled by the text size, but never taller than the
+    // shortest screen's usable height (less the margin), since the popover
+    // can open on any of them. Size only: where it opens is unchanged.
+    static func listHeightCap(fontScale: CGFloat, screenHeights: [CGFloat]) -> CGFloat {
+        let scaled = maxListHeight * max(1, fontScale)
+        guard let shortest = screenHeights.min() else { return scaled }
+        return min(scaled, shortest - screenMargin)
+    }
+
+    // The detail view's old fixed height, kept as its floor: a short list
+    // (one or two ports) would leave the detail cards too little room.
+    static let minimumDetailHeight: CGFloat = 560
+
+    // The detail view takes the list view's last height, so opening a port
+    // does not change the popover's size, but no less than its old 560 pt;
+    // the cap wins over that floor on a short screen. Before the list has been measured (a launch
+    // straight into a port) it uses the cap. Size only.
+    nonisolated static func detailHeight(listHeight: CGFloat, cap: CGFloat) -> CGFloat {
+        guard listHeight > 0 else { return cap }
+        return min(cap, max(listHeight, minimumDetailHeight))
+    }
+
+    // The list view's whole height (header and banners, list, footer), or 0
+    // until all three have been measured. The heights keep their last
+    // values while the detail view is showing.
+    nonisolated static func listViewHeight(topChrome: CGFloat, viewport: CGFloat, footer: CGFloat) -> CGFloat {
+        guard topChrome > 0, viewport > 0, footer > 0 else { return 0 }
+        return topChrome + viewport + footer
+    }
+
+    private var measuredListViewHeight: CGFloat {
+        Self.listViewHeight(topChrome: topChromeHeight, viewport: listViewportHeight, footer: footerHeight)
+    }
+
+    private var detailViewHeight: CGFloat {
+        let screenHeights = NSScreen.screens.map(\.visibleFrame.height)
+        let cap = Self.listHeightCap(fontScale: fontScale.fontSize, screenHeights: screenHeights)
+        return Self.detailHeight(listHeight: measuredListViewHeight, cap: cap)
+    }
+
     private var listView: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
+            VStack(spacing: 0) {
+                header
 
-            if portManager.confirmedPortDataTier == .thunderboltOnly {
-                reducedDetailBanner
-                Divider()
-            }
+                if portManager.confirmedPortDataTier == .thunderboltOnly {
+                    reducedDetailBanner
+                    WhatXSeparator()
+                }
 
-            if let update = updates.available {
-                UpdateBanner(update: update)
-                Divider()
+                if let update = updates.available {
+                    UpdateBanner(update: update)
+                }
             }
+            .background(heightReader(TopChromeHeightKey.self))
 
             if portManager.ports.isEmpty {
                 emptyState
@@ -99,159 +171,80 @@ struct PortListView: View {
             } else {
                 ScrollView {
                     portList
+                        .background(heightReader(ListHeightKey.self))
                 }
+                .frame(height: listViewportHeight)
             }
-            Divider()
             footer
+                .background(heightReader(FooterHeightKey.self))
         }
-        .frame(height: 420)
+        // Empty/scanning state keeps the old fixed height; with ports the
+        // view fits its content up to maxListHeight.
+        .frame(height: portManager.ports.isEmpty ? 420 : nil)
+        .onPreferenceChange(TopChromeHeightKey.self) { topChromeHeight = $0 }
+        .onPreferenceChange(ListHeightKey.self) { listHeight = $0 }
+        .onPreferenceChange(FooterHeightKey.self) { footerHeight = $0 }
+    }
+
+    // The whole list when it fits under the cap, else whatever room the cap
+    // leaves after the header, banners and footer (the list then scrolls).
+    private var listViewportHeight: CGFloat {
+        let screenHeights = NSScreen.screens.map(\.visibleFrame.height)
+        let cap = Self.listHeightCap(fontScale: fontScale.fontSize, screenHeights: screenHeights) - topChromeHeight - footerHeight
+        return max(0, min(listHeight, cap))
+    }
+
+    private func heightReader<Key: PreferenceKey>(_ key: Key.Type) -> some View where Key.Value == CGFloat {
+        GeometryReader { proxy in
+            Color.clear.preference(key: key, value: proxy.size.height)
+        }
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            Text("Ports")
-                .scaledFont(.title3, weight: .semibold)
-            Spacer()
-            if portManager.portCount > 0 {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(portManager.activePortCount)/\(portManager.portCount) active")
-                        .scaledFont(.subheadline)
-                        .foregroundStyle(.secondary)
-                    if !headerPowerLabel.isEmpty {
-                        Text(headerPowerLabel)
-                            .scaledFont(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if !systemWallPowerLabel.isEmpty {
-                        Text(systemWallPowerLabel)
-                            .scaledFont(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+        HStack(alignment: .center, spacing: 11) {
+            WhatXAppIconTile(glyph: appGlyph)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("WhatPort")
+                    .whatXFont(.title)
+                    .foregroundStyle(.primary)
+                if !headerStatusLine.isEmpty {
+                    Text(headerStatusLine)
+                        .whatXFont(.detail)
+                        .monospacedDigit()
+                        .foregroundStyle(WhatXColor.text2)
+                        .lineLimit(1)
                 }
             }
+            Spacer(minLength: 8)
+            headerButtons
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
     }
 
-    // Builds the power summary string for the header.
-    // Shows "X W in", "X W out", or both joined by " · " when both directions are active.
-    // Returns empty string when no power is flowing so the caller can hide the label.
-    private var headerPowerLabel: String {
-        let inWatts = portManager.totalWattsIn
-        let outWatts = portManager.totalWattsOut
-        switch (inWatts > 0, outWatts > 0) {
-        case (true, true):
-            return WattsFormat.string(inWatts) + " in \u{00B7} " + WattsFormat.string(outWatts) + " out"
-        case (true, false):
-            return WattsFormat.string(inWatts) + " in"
-        case (false, true):
-            return WattsFormat.string(outWatts) + " out"
-        case (false, false):
-            return ""
+    // The menu bar glyph, reused inside the header's icon tile.
+    private var appGlyph: Image {
+        if let image = Bundle.whatPortResources.image(forResource: "MenuBarIcon") {
+            return Image(nsImage: image)
         }
+        return Image(systemName: "cable.connector")
     }
 
-    // On an unplugged laptop the SMC DC-in rail (VD0R/ID0R/PDTR) does not
-    // read exactly zero, it reads a few milliwatts. Desktop Macs (the only
-    // intended audience for this line) idle far above that, so a 1 W floor
-    // filters the ghost reading without hiding real wall power.
-    private static let minimumWallPowerWatts = 1.0
-
-    // Desktop Macs (Mac mini / Studio / Pro) have no battery controller, so
-    // chargingStatus is always nil and headerPowerLabel's "X W in" never
-    // fires for them even while genuinely drawing wall power. Gated on
-    // chargingStatus == nil so a laptop, which already shows that figure via
-    // headerPowerLabel, never displays it twice.
-    private var systemWallPowerLabel: String {
-        guard portManager.chargingStatus == nil,
-              let watts = portManager.systemWallPowerWatts, watts >= Self.minimumWallPowerWatts
-        else { return "" }
-        return WattsFormat.string(watts) + " from wall"
+    // The Mac's charge state; see PopoverHeaderStatus.
+    private var headerStatusLine: String {
+        PopoverHeaderStatus.line(
+            chargingStatus: portManager.chargingStatus,
+            wallWatts: portManager.systemWallPowerWatts,
+            noBattery: portManager.noBatteryInstalled,
+            activePorts: portManager.activePortCount,
+            portCount: portManager.portCount
+        )
     }
 
-    // Reduced-detail note: this Mac's port controller doesn't publish the
-    // HPM roster (Intel, or an Apple Silicon Mac without one), so the app is
-    // running on the Thunderbolt socket roster alone. Kept quiet (footnote,
-    // secondary) rather than a full banner: it's informational, not a warning.
-    private var reducedDetailBanner: some View {
-        Text("Reduced detail: this Mac doesn't report USB-C port-controller data.")
-            .scaledFont(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        if portManager.confirmedPortDataTier == .none {
-            VStack(spacing: 8) {
-                Image(systemName: "bolt.horizontal")
-                    .scaledFont(.title2)
-                    .foregroundStyle(.tertiary)
-                Text(portManager.thunderboltControllerPresentButSilent
-                     ? "No ports reported"
-                     : "No ports found on this Mac")
-                    .scaledFont(.body)
-                    .foregroundStyle(.secondary)
-                Text(portManager.thunderboltControllerPresentButSilent
-                     ? "This Mac has a Thunderbolt controller, but it isn't publishing any ports right now."
-                     : "WhatPort couldn't find any Thunderbolt or USB-C ports to monitor.")
-                    .scaledFont(.caption)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 28)
-        } else {
-            VStack(spacing: 8) {
-                Image(systemName: "bolt.horizontal")
-                    .scaledFont(.title2)
-                    .foregroundStyle(.tertiary)
-                Text("Scanning ports\u{2026}")
-                    .scaledFont(.body)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 28)
-        }
-    }
-
-    private var portList: some View {
-        VStack(spacing: 4) {
-            ForEach(portManager.ports) { port in
-                PortRowView(
-                    port: port,
-                    isCharging: portManager.isCharging,
-                    fullyCharged: portManager.fullyCharged,
-                    lifecyclePhase: portManager.lifecyclePhases[port.id]
-                )
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        selectedPortID = port.id
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var footer: some View {
-        HStack(alignment: .center) {
-            Button {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                Text("Quit")
-                    .scaledFont(.body)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            Spacer()
-
-            // Plugin footer buttons (Flight Recorder, etc.)
+    // Plugin buttons (Flight Recorder, etc.) then Settings, on one capsule.
+    private var headerButtons: some View {
+        HStack(spacing: 2) {
             ForEach(
                 Array(PluginRegistry.shared.footerButtonBuilders.enumerated()),
                 id: \.offset
@@ -264,14 +257,194 @@ struct PortListView: View {
                     footerContext.showingSettings = true
                 }
             } label: {
-                Image(systemName: "gear")
-                    .scaledFont(.body)
+                Image(systemName: "gearshape")
+                    .whatXFont(.body)
+            }
+            .buttonStyle(WhatXIconButtonStyle())
+            .help("Settings")
+        }
+        .whatXTray()
+    }
+
+    // On an unplugged laptop the SMC DC-in rail (VD0R/ID0R/PDTR) does not
+    // read exactly zero, it reads a few milliwatts. Desktop Macs idle far
+    // above that, so a 1 W floor filters the ghost reading; the header uses
+    // it to tell a desktop from a laptop on battery.
+    static let minimumWallPowerWatts = 1.0
+
+    // Reduced-detail note: this Mac's port controller doesn't publish the
+    // HPM roster (Intel, or an Apple Silicon Mac without one), so the app is
+    // running on the Thunderbolt socket roster alone. Kept quiet (footnote,
+    // secondary) rather than a full banner: it's informational, not a warning.
+    private var reducedDetailBanner: some View {
+        Text("Reduced detail: this Mac doesn't report USB-C port-controller data.")
+            .whatXFont(.small)
+            .foregroundStyle(WhatXColor.text2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if portManager.confirmedPortDataTier == .none {
+            VStack(spacing: 8) {
+                Image(systemName: "bolt.horizontal")
+                    .whatXFont(.largeTitle, weight: .regular)
+                    .foregroundStyle(WhatXColor.text2)
+                Text(portManager.thunderboltControllerPresentButSilent
+                     ? "No ports reported"
+                     : "No ports found on this Mac")
+                    .whatXFont(.heading)
+                    .foregroundStyle(.secondary)
+                Text(portManager.thunderboltControllerPresentButSilent
+                     ? "This Mac has a Thunderbolt controller, but it isn't publishing any ports right now."
+                     : "WhatPort couldn't find any Thunderbolt or USB-C ports to monitor.")
+                    .whatXFont(.body)
+                    .foregroundStyle(WhatXColor.text2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "bolt.horizontal")
+                    .whatXFont(.largeTitle, weight: .regular)
+                    .foregroundStyle(WhatXColor.text2)
+                Text("Scanning ports\u{2026}")
+                    .whatXFont(.body)
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+    }
+
+    // One port per row: connected ports as full cards, then idle ports as
+    // single lines grouped in one card. Each group keeps port order.
+    private var portList: some View {
+        let groups = PortListGroups(ports: portManager.ports, lifecyclePhases: portManager.lifecyclePhases)
+        let summary = PopoverSummary(ports: portManager.ports, incomingPowerHistory: portManager.incomingPowerHistory)
+        return VStack(spacing: WhatXMetrics.cardSpacing) {
+            tileGrid(summary)
+            #if DEBUG
+                .debugLayoutLog("tiles")
+            #endif
+            powerGraphCard(summary)
+            #if DEBUG
+                .debugLayoutLog("graph")
+            #endif
+            portsCard(groups)
+            #if DEBUG
+                .debugLayoutLog("ports")
+            #endif
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    // The family's 2 x 2 grid of at-a-glance figures, above the ports.
+    private func tileGrid(_ summary: PopoverSummary) -> some View {
+        let ports = portManager.ports
+        let powerIn = PopoverTiles.powerIn(summary, chargingStatus: portManager.chargingStatus, wallWatts: portManager.systemWallPowerWatts, noBattery: portManager.noBatteryInstalled)
+        let powerOut = PopoverTiles.powerOut(summary)
+        let active = PopoverTiles.activePorts(summary, ports: ports)
+        let link = PopoverTiles.fastestLink(summary, ports: ports)
+        let spacing = WhatXMetrics.tileGridSpacing
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: spacing), GridItem(.flexible(), spacing: spacing)], spacing: spacing) {
+            WhatXMetricTile(symbol: "bolt.fill", color: WhatXColor.green, title: "Power In",
+                            value: powerIn.value, detail: powerIn.detail, empty: powerIn.empty)
+            WhatXMetricTile(symbol: "powerplug.fill", color: WhatXColor.blue, title: "Power Out",
+                            value: powerOut.value, detail: powerOut.detail, empty: powerOut.empty)
+            WhatXMetricTile(symbol: "cable.connector", color: WhatXColor.purple, title: "Active Ports",
+                            value: active.value, detail: active.detail, empty: active.empty)
+            WhatXMetricTile(symbol: "arrow.left.arrow.right", color: WhatXColor.orange, title: "Fastest Link",
+                            value: link.value, detail: link.detail, empty: link.empty)
+        }
+    }
+
+    // The last minute of power in, as WhatGPU's power card: heading with the
+    // average, a sparkline, then Now / Peak / Wall (or Out). Only shown
+    // once there are two samples and power came in during the window.
+    @ViewBuilder
+    private func powerGraphCard(_ summary: PopoverSummary) -> some View {
+        if PopoverPowerGraph.isShown(summary) {
+            let graph = PopoverPowerGraph(summary)
+            WhatXSparklineCard(
+                title: "Power In \u{00B7} Last Minute",
+                average: graph.average,
+                values: summary.incomingPowerSeries,
+                floor: 2,
+                line: WhatXColor.green,
+                area: WhatXColor.greenTint,
+                columns: graph.columns,
+                accessibilityLabel: graph.accessibilityLabel
+            )
+        }
+    }
+
+    // Every port in one headed card: connected ports first as two-line rows,
+    // then idle ports as single lines. A row opens the port's detail view.
+    private func portsCard(_ groups: PortListGroups) -> some View {
+        let shape = RoundedRectangle(cornerRadius: WhatXMetrics.rowCardRadius, style: .continuous)
+        return VStack(spacing: 0) {
+            WhatXCardHeading("Ports")
+            ForEach(groups.active) { port in
+                PortCardView(
+                    port: port,
+                    isCharging: portManager.isCharging,
+                    fullyCharged: portManager.fullyCharged,
+                    lifecyclePhase: portManager.lifecyclePhases[port.id]
+                ) {
+                    select(port)
+                }
+            }
+            ForEach(groups.idle) { port in
+                Button {
+                    select(port)
+                } label: {
+                    IdlePortLine(port: port)
+                }
+                .buttonStyle(WhatXCompactRowButtonStyle(isFirst: false))
+            }
+        }
+        .clipShape(shape)
+        .whatXPopoverCard()
+    }
+
+    private func select(_ port: PortState) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            selectedPortID = port.id
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Button {
+                NSApplication.shared.terminate(nil)
+            } label: {
+                HStack(spacing: 10) {
+                    WhatXMenuRowIcon(systemImage: "power")
+                    Text("Quit WhatPort")
+                        .whatXFont(.body)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Text("v\(appVersion)")
+                        .whatXFont(.detail)
+                        .monospacedDigit()
+                        .foregroundStyle(WhatXColor.text2)
+                }
+            }
+            .buttonStyle(WhatXMenuRowButtonStyle())
+        }
+        .whatXRowGroupCard()
+        .padding(.horizontal, 14)
+        .padding(.bottom, 14)
+    }
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
     }
 
     // MARK: - Detail View
@@ -288,17 +461,14 @@ struct PortListView: View {
                         Image(systemName: "chevron.left")
                         Text("Back")
                     }
-                    .scaledFont(.body)
-                    .frame(minHeight: 32)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(WhatXCapsuleButtonStyle(quiet: true))
                 Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
 
-            Divider()
+            WhatXSeparator()
 
             PortDetailView(
                 port: port,
@@ -313,10 +483,11 @@ struct PortListView: View {
                 // lane state the snapshot has no PHY for would be a false
                 // claim. The banner and empty state use the confirmed tier,
                 // because those are wording rather than data.
-                reducedDetail: portManager.portDataTier == .thunderboltOnly
+                reducedDetail: portManager.portDataTier == .thunderboltOnly,
+                lifecyclePhase: portManager.lifecyclePhases[port.id]
             )
         }
-        .frame(height: 560)
+        .frame(height: detailViewHeight)
     }
     // MARK: - Settings Panel
 
@@ -332,16 +503,14 @@ struct PortListView: View {
                         Image(systemName: "chevron.left")
                         Text("Back")
                     }
-                    .scaledFont(.body)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(WhatXCapsuleButtonStyle(quiet: true))
                 Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
 
-            Divider()
+            WhatXSeparator()
 
             // Scroll the settings body so the pinned Back header above stays
             // tappable. Without this, a tall body - e.g. when the Pro Flight
@@ -366,82 +535,68 @@ struct PortListView: View {
     }
 }
 
-// MARK: - Port Row
+// MARK: - Port rows
 
-struct PortRowView: View {
+extension PortState {
+    // "Port N", or "MagSafe" for the MagSafe port.
+    var listLabel: String {
+        switch portType {
+        case .magSafe: return "MagSafe"
+        case .usbC: return "Port \(id)"
+        }
+    }
+}
+
+// An idle port as a muted copy of the connected row: grey tile with the
+// port's glyph, the port name, a grey "Idle" pill and the chevron, one line.
+private struct IdlePortLine: View {
+    let port: PortState
+
+    var body: some View {
+        HStack(spacing: 12) {
+            WhatXIconTile.muted(systemImage: port.portType.idleSymbolName, size: WhatXMetrics.portIconTile)
+            Text(port.listLabel)
+                .whatXFont(.body)
+                .foregroundStyle(.primary)
+                .monospacedDigit()
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            WhatXPill.muted("Idle")
+                .fixedSize()
+            Image(systemName: "chevron.right")
+                .scaledFont(size: 12, weight: .semibold)
+                .foregroundStyle(WhatXColor.text2)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// A connected port as a row of the Ports card: icon, device name (or the
+// summary when no device is named) over the port and summary, live watts.
+struct PortCardView: View {
     let port: PortState
     var isCharging: Bool = false
     var fullyCharged: Bool = false
     var lifecyclePhase: PortLifecyclePhase? = nil
-    @State private var isHovered = false
-    // Drives the indicator dot's breathing opacity while a lifecycle phase is
-    // active. Toggled once per phase start inside a repeatForever animation
-    // (see protocolIndicator), not polled.
+    let onSelect: () -> Void
+    // Drives the icon's breathing opacity while a lifecycle phase is active.
+    // Toggled once per phase start inside a repeatForever animation (see
+    // protocolIndicator), not polled.
     @State private var isPulsing = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.fontScale) private var fontScale
 
     var body: some View {
-        HStack(spacing: 10) {
-            protocolIndicator
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(titleText)
-                        .scaledFont(.body, weight: .semibold)
-                        .foregroundStyle(port.isActive || lifecyclePhase != nil ? .primary : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    // Show port number next to device name so you know which port
-                    if port.deviceName != nil && port.isActive {
-                        Text(portLabel)
-                            .scaledFont(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Text(summaryText)
-                    .scaledFont(.subheadline)
-                    .foregroundStyle(port.isActive ? .secondary : .tertiary)
-                    .lineLimit(1)
-                    // A plain String swap on Text is not animatable on its own; this
-                    // is what makes the row-level .animation(value: lifecyclePhase)
-                    // actually cross-fade Detecting/Negotiating/the real summary
-                    // instead of snapping between them.
-                    .contentTransition(.opacity)
-            }
-            Spacer(minLength: 4)
-            if let power = port.power {
-                Text(WattsFormat.string(power.watts))
-                    .scaledFont(.body, design: .rounded, weight: .semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-            }
-            Image(systemName: "chevron.right")
-                .scaledFont(.caption)
-                .foregroundStyle(isHovered ? .tertiary : .quaternary)
+        Button(action: onSelect) {
+            cardContent
+                .padding(.vertical, 8)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background {
-            // A lifecycle phase counts as emphasised too: attach signals arrive
-            // before the poll flips isActive, so without this the row sits dim
-            // under a pulsing dot instead of reading as a live row.
-            if port.isActive || lifecyclePhase != nil || isHovered {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(rowFill)
-            }
-        }
-        .overlay {
-            if port.isActive || lifecyclePhase != nil || isHovered {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-            }
-        }
-        .padding(.horizontal, 6)
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        .animation(.easeInOut(duration: 0.15), value: isHovered)
-        // Cross-fades the status text/dot when a lifecycle phase starts,
+        .buttonStyle(WhatXCompactRowButtonStyle(isFirst: false))
+        // Cross-fades the text and icon when a lifecycle phase starts,
         // changes, or hands off to the normal connected rendering.
         .animation(.easeInOut(duration: 0.2), value: lifecyclePhase)
         .onAppear { updatePulse(for: lifecyclePhase) }
@@ -456,10 +611,56 @@ struct PortRowView: View {
         }
     }
 
-    // Starts (or stops) the indicator dot's breathing opacity for the
-    // duration of a lifecycle phase. detecting -> negotiating leaves an
-    // already-running pulse alone (no restart, no stacked animations); only
-    // a genuine start or stop touches isPulsing.
+    private var cardContent: some View {
+        HStack(spacing: 12) {
+            protocolIndicator
+            VStack(alignment: .leading, spacing: 1) {
+                Text(rowText.title)
+                    .whatXFont(.body, weight: .medium)
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    // A long device name wraps to a second line rather than
+                    // shrinking or cutting off; it truncates only after that.
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // A plain String swap on Text is not animatable on its
+                    // own; this is what makes .animation(value: lifecyclePhase)
+                    // cross-fade Detecting/Negotiating/the real summary.
+                    .contentTransition(.opacity)
+                Text(rowText.subtitle)
+                    .whatXFont(.detail)
+                    .foregroundStyle(WhatXColor.text2)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+            }
+            // The text takes every point the pill and chevron don't need.
+            .layoutPriority(1)
+            Spacer(minLength: 4)
+            if let power = port.power {
+                // Fixed width for values under 100 W, so the name beside it
+                // doesn't re-wrap (and resize the card) as the watts change.
+                WhatXPill(WattsFormat.string(power.watts), foreground: WhatXColor.green, tint: WhatXColor.greenTint, widthTemplate: "88.8 W")
+                    .fixedSize()
+            }
+            Image(systemName: "chevron.right")
+                .scaledFont(size: 12, weight: .semibold)
+                .foregroundStyle(WhatXColor.text2)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var rowText: PortRowText {
+        PortRowText(deviceName: port.deviceName, isActive: port.isActive, isConnecting: lifecyclePhase != nil, portLabel: port.listLabel, speed: port.linkSpeed?.label, summary: summaryText)
+    }
+
+    // Starts (or stops) the icon's breathing opacity for the duration of a
+    // lifecycle phase. detecting -> negotiating leaves an already-running
+    // pulse alone (no restart, no stacked animations); only a genuine start
+    // or stop touches isPulsing.
     private func updatePulse(for phase: PortLifecyclePhase?) {
         guard phase != nil, !reduceMotion else {
             // repeatForever's stop/restart idiom is known-unreliable on some
@@ -478,115 +679,52 @@ struct PortRowView: View {
         }
     }
 
-    // Neutral gray cards. No protocol color in the fill.
-    private var rowFill: Color {
-        if isHovered {
-            return Color.primary.opacity(0.08)
-        }
-        return Color.primary.opacity(0.04)
-    }
-
-    // When a device is connected, promote its name to the title line.
-    // Falls back to the port label (Port 1, MagSafe, etc).
-    private var titleText: String {
-        if let device = port.deviceName, port.isActive {
-            return device
-        }
-        return portLabel
-    }
-
-    private var portLabel: String {
-        switch port.portType {
-        case .magSafe: return "MagSafe"
-        case .usbC: return "Port \(port.id)"
-        }
-    }
-
     private var protocolIndicator: some View {
-        Circle()
-            .fill(indicatorColor)
-            .frame(width: 12, height: 12)
-            // Gated on !reduceMotion too so the dot snaps to fully opaque the
-            // instant Reduce Motion is enabled, rather than waiting on
-            // isPulsing's last animated value to settle.
-            .opacity(lifecyclePhase != nil && !reduceMotion && isPulsing ? 0.4 : 1.0)
+        WhatXIconTile(
+            systemImage: lifecyclePhase != nil ? "ellipsis" : port.primaryProtocol.symbolName,
+            foreground: WhatXColor.onFill,
+            tint: iconFill,
+            size: WhatXMetrics.portIconTile
+        )
+        // Gated on !reduceMotion too so the icon snaps to fully opaque the
+        // instant Reduce Motion is enabled, rather than waiting on
+        // isPulsing's last animated value to settle.
+        .opacity(lifecyclePhase != nil && !reduceMotion && isPulsing ? 0.4 : 1.0)
     }
 
     // A phase in progress overrides the committed protocol colour with a
-    // neutral "working" tint, distinct from every committed state below.
-    private var indicatorColor: Color {
-        if lifecyclePhase != nil {
-            return .cyan
-        }
-        switch port.primaryProtocol {
-        case .thunderbolt: return .blue
-        case .displayPort: return .orange
-        case .usbOnly: return .green
-        case .charging: return .yellow
-        case .idle: return .gray.opacity(0.4)
-        }
+    // neutral "working" colour, distinct from every committed state.
+    private var iconFill: Color {
+        if lifecyclePhase != nil { return WhatXColor.cyan }
+        if port.isActive { return port.primaryProtocol.accentColor }
+        return WhatXColor.fill
     }
 
-    // Protocol and speed only. Device name is in the title now,
-    // so this line stays short enough to fit without truncation.
     private var summaryText: String {
-        if let phase = lifecyclePhase {
-            switch phase {
-            case .detecting: return "Detecting\u{2026}"
-            case .negotiating: return "Negotiating\u{2026}"
-            }
-        }
-
-        guard port.isActive else { return "Idle" }
-
-        if let tb = port.thunderboltLink, port.hasLiveThunderboltLink {
-            let lanes = formatLanes(tx: tb.txLanes, rx: tb.rxLanes)
-            return "\(tb.generation.label) \(lanes), \(tb.totalGbps) Gbps"
-        }
-
-        if port.lane0.transport == .displayPort || port.lane1.transport == .displayPort {
-            let dpLive = port.liveTransports.first { $0.kind == .displayPort }
-            if let dp = dpLive, !dp.dataRate.isEmpty {
-                let lanes = dp.laneCount > 0 ? ", \(dp.laneCount) lane\(dp.laneCount > 1 ? "s" : "")" : ""
-                return "DP alt-mode, \(dp.dataRate)\(lanes)"
-            }
-            let dpLanes = [port.lane0, port.lane1].filter { $0.transport == .displayPort }.count
-            return "DP alt-mode, \(dpLanes) lane\(dpLanes > 1 ? "s" : "")"
-        }
-
-        if port.lane0.transport == .usb || port.lane1.transport == .usb {
-            let usbLive = port.liveTransports.first { $0.kind == .usb }
-            if let usb = usbLive, !usb.dataRate.isEmpty {
-                return "USB3, \(usb.dataRate)"
-            }
-            let speed = port.usbSpeed?.label ?? "5 Gbps"
-            return "USB3, \(speed)"
-        }
-
-        if port.usb2Active {
-            return "USB2, 480 Mbps"
-        }
-
-        if port.ccConnected {
-            if port.primaryProtocol == .charging {
-                if fullyCharged { return "Battery full" }
-                if isCharging { return "Charging" }
-                return "Charger connected"
-            }
-            // CC tripped but no device, protocol, or power: a bare cable is in
-            // the port (e.g. the far end was unplugged first). Saying so stops
-            // this reading as a stale device connection.
-            return "Cable connected"
-        }
-
-        return "Active"
+        PortSummaryText.text(for: port, lifecyclePhase: lifecyclePhase, isCharging: isCharging, fullyCharged: fullyCharged)
     }
 
-    private func formatLanes(tx: Int, rx: Int) -> String {
-        if tx == rx {
-            return tx > 1 ? "dual-lane" : "single-lane"
-        }
-        return "\(tx)TX/\(rx)RX"
-    }
+}
 
+// MARK: - Height measuring
+
+private struct TopChromeHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ListHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct FooterHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
 }
