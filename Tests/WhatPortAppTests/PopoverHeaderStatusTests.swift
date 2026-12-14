@@ -9,7 +9,7 @@ import WhatPortCore
     @Test func aChargerShowsTheChargeState() {
         #expect(PopoverHeaderStatus.line(chargingStatus: .charging, wallWatts: 30, activePorts: 1, portCount: 4) == "Charging")
         #expect(PopoverHeaderStatus.line(chargingStatus: .fullyCharged, wallWatts: nil, activePorts: 1, portCount: 4) == "Fully Charged")
-        #expect(PopoverHeaderStatus.line(chargingStatus: .onHoldForHealth, wallWatts: nil, activePorts: 1, portCount: 4) == "On Hold")
+        #expect(PopoverHeaderStatus.line(chargingStatus: .onHoldForHealth, wallWatts: nil, activePorts: 1, portCount: 4) == "Charging on Hold")
         #expect(PopoverHeaderStatus.line(chargingStatus: .notCharging, wallWatts: nil, activePorts: 1, portCount: 4) == "Not Charging")
     }
 

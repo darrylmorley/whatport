@@ -27,7 +27,7 @@ private let usbLane = LaneState(transport: .usb, powerLevel: .on, client: nil)
 @Test func powerInTileFallsBackToTheChargingStatus() {
     let port = PortState(id: 2, ccConnected: true, power: power(30, .incoming))
     #expect(PopoverTiles.powerIn(summary([port]), chargingStatus: .fullyCharged, locale: english).detail == "Fully Charged")
-    #expect(PopoverTiles.powerIn(summary([port]), chargingStatus: .onHoldForHealth, locale: english).detail == "On Hold")
+    #expect(PopoverTiles.powerIn(summary([port]), chargingStatus: .onHoldForHealth, locale: english).detail == "Charging on Hold")
     #expect(PopoverTiles.powerIn(summary([port]), chargingStatus: .notCharging, locale: english).detail == "Not Charging")
     #expect(PopoverTiles.powerIn(summary([port]), chargingStatus: nil, locale: english).detail == "Charger Connected")
 }

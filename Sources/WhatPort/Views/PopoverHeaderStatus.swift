@@ -24,7 +24,7 @@ enum PopoverHeaderStatus {
         switch status {
         case .charging: return "Charging"
         case .fullyCharged: return "Fully Charged"
-        case .onHoldForHealth: return "On Hold"
+        case .onHoldForHealth: return "Charging on Hold"
         case .notCharging: return "Not Charging"
         }
     }
