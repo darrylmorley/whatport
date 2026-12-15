@@ -62,6 +62,9 @@ final class PortNotifier: @unchecked Sendable {
         "IOPortTransportStateDisplayPort",
         "IOPortTransportStateCIO",
         "IOAccessoryManager",
+        // PHY lane state: a slow unplug was otherwise only seen by the 1 s
+        // poll. Matched by the superclass, not the chip-specific class.
+        "AppleTypeCPhy",
     ]
 
     // Per-watched-class refcon. The old code shared one refcon (self) across

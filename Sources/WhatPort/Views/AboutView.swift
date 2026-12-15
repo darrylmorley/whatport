@@ -1,5 +1,6 @@
 import SwiftUI
 import WhatPortAppKit
+import WhatPortCore
 
 // Standalone "About WhatPort" card, shown in its own small window from the
 // menu-bar right-click menu. Mirrors the shape of a standard macOS About panel:
@@ -58,7 +59,7 @@ struct AboutView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        AppInfo.version
     }
 
     private var buildNumber: String {

@@ -1,5 +1,6 @@
 import SwiftUI
 import WhatPortAppKit
+import WhatPortCore
 
 struct SettingsView: View {
     // Launch-at-Login is a keep-alive LaunchAgent (see LaunchAtLogin): it starts
@@ -128,7 +129,7 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        AppInfo.version
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
