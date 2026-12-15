@@ -10,3 +10,4 @@ default.profraw
 .env
 dist-debug/
 TODO.md
+BLOCKERS.md
