@@ -507,7 +507,7 @@ struct PowerAttributionReplayTests {
         }
 
         // Observed on the 2026-08-08 corpus: 11 machines. The historical
-        // figure (research/smc-charging-contract.md) is six machines across
+        // figure (docs/research/smc-charging-contract.md) is six machines across
         // the whole 365-machine SMC-contract corpus; this replay's
         // denominator (a full 5-probe snapshot, and a slightly wider 4750-5250
         // mV band rather than an exact 4750 mV pin) differs, so the floor
