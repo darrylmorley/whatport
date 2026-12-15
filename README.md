@@ -16,7 +16,7 @@ Free and open source. Full detail on Apple Silicon; Intel Macs run in reduced de
 
 ## Features
 
-- **Port overview** at a glance from the menu bar, with active count and power in/out
+- **Port overview** at a glance from the menu bar: Power In, Power Out, Active Ports and Fastest Link tiles, a last-minute power graph, and one row per port
 - **Protocol detection** for Thunderbolt 3/4/5, DisplayPort alt-mode, USB3, and USB2
 - **Connection lifecycle** shown live: Detecting the instant a plug lands, Negotiating while the link trains, then the real details fade in
 - **Live lane status** showing exactly which lanes are carrying data and at what speed
@@ -48,6 +48,10 @@ The live view tells you what your ports are doing right now. The **Flight Record
   <img src="screenshots/flight-recorder-health.png" width="420" alt="Flight Recorder port health scores">
   <img src="screenshots/flight-recorder-alerts.png" width="420" alt="Flight Recorder alert rules for overcurrent, link errors, and disconnects">
 </p>
+<p align="center">
+  <img src="screenshots/flight-recorder-sessions.png" width="420" alt="Flight Recorder sessions list">
+  <img src="screenshots/flight-recorder-automations.png" width="420" alt="Flight Recorder automations list with on/off switches and last run status">
+</p>
 
 - **Device tree per port.** Every USB device behind the port: what's plugged into the dock, what's behind the hub inside it, and which hub or dock each device arrived through. Hubs sit behind a toggle so the devices lead.
 - **Event timeline.** Every plug, unplug, protocol change, and power event over time, filterable by port and event kind.
@@ -56,6 +60,8 @@ The live view tells you what your ports are doing right now. The **Flight Record
 - **PD reliability counters.** The port controller's own lifetime fault counts (hard resets, role-swap failures, short detections, bus errors) folded into each port's health score. Only faults that happen while WhatPort is watching count against you.
 - **Alerts.** Get notified on overcurrent, link error, disconnect, or protocol downgrade.
 - **Sessions.** Bookmark a stretch of recording, name it, and export it to JSON or CSV.
+- **Session energy.** Each port's detail shows the energy it has delivered this session.
+- **Plug automations.** Run a Shortcut when a known device connects or disconnects. The Automations tab lists every rule with an on/off switch and its last run, and lets you edit, test with Run Now, or delete it.
 - **Survives an overnight kill.** With Launch at Login on, it restarts itself within seconds if macOS stops it to free memory. A deliberate Quit still quits.
 
 **£9.99 one-time, works on up to 2 Macs.** Secure checkout via Stripe, your licence key is emailed instantly, 14-day refund if it isn't for you. [Buy WhatPort Pro at whatport.app](https://www.whatport.app/#pro) ([terms](https://www.whatport.app/terms.html), [privacy](https://www.whatport.app/privacy.html)).
