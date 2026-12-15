@@ -18,6 +18,9 @@ public struct PortState: Identifiable, Sendable {
     public var lane1: LaneState
     public var usb2Active: Bool
     public var ccConnected: Bool
+    // True when this snapshot carried a USB-C CC service entry for the port.
+    // Such ports take connect/disconnect from CC notifications, not the diff.
+    public var hasCCService: Bool = false
     public var thunderboltLink: ThunderboltLinkState?
     public var power: PortPower?
     // Energy delivered to the attached device since it was plugged in. Nil
@@ -68,6 +71,9 @@ public struct PortState: Identifiable, Sendable {
     // Display native resolution (from IOKit display data, if a display is connected)
     public var displayWidth: Int = 0
     public var displayHeight: Int = 0
+    // Serials from the EDIDs of displays on this port, sorted. Empty when
+    // none report a usable serial.
+    public var displaySerials: [String] = []
 
     // A port is active if any data transport is running or something is
     // physically connected on the CC line (e.g. a charger).

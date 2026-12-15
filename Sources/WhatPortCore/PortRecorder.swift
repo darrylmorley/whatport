@@ -20,10 +20,30 @@ public protocol PortRecorder: AnyObject, Sendable {
     // Defaults to nil, so recorders that don't support it (and the OSS build, which
     // has no recorder) simply see no acknowledgement.
     func acknowledgedCounters(forPort portID: Int) -> AcknowledgedCounters?
+
+    // A USB-C CC presence change read in the IOKit interest callback. Default
+    // no-op, so the OSS build (no recorder) discards it.
+    func recordCablePresence(_ input: CablePresenceInput)
 }
 
 public extension PortRecorder {
     func acknowledgedCounters(forPort portID: Int) -> AcknowledgedCounters? { nil }
+    func recordCablePresence(_ input: CablePresenceInput) {}
+}
+
+// "Cable present / absent" on a USB-C port, read from the CC service's Active
+// property the moment its interest notification fired. Duplicates are normal:
+// one physical change sends several messages.
+public struct CablePresenceInput: Sendable, Equatable {
+    public let portID: Int
+    public let present: Bool
+    public let timestamp: Date
+
+    public init(portID: Int, present: Bool, timestamp: Date) {
+        self.portID = portID
+        self.present = present
+        self.timestamp = timestamp
+    }
 }
 
 // A snapshot of a port's lifetime fault counters at the moment the user chose to

@@ -163,7 +163,8 @@ enum SnapshotAdapter {
                     tunneled: t.tunneled,
                     sinkCount: t.sinkCount,
                     branchDevice: t.branchDevice,
-                    dfpType: t.dfpType
+                    dfpType: t.dfpType,
+                    displaySerial: t.edid.flatMap(EDIDSerial.serial(from:))
                 )
             },
             cioTransport: snapshot.cioTransport.map { t in
@@ -209,6 +210,11 @@ enum SnapshotAdapter {
                 )
             }
         )
+    }
+
+    // USB-C only (the notifier drops MagSafe), so the port ID is the number.
+    static func convert(_ event: RawCCPresenceEvent) -> CablePresenceInput {
+        CablePresenceInput(portID: event.portNumber, present: event.present, timestamp: event.timestamp)
     }
 
     // Converts IOKit's raw lifecycle event into the domain layer's lifecycle

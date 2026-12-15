@@ -46,8 +46,25 @@ public final class PluginRegistry {
     // Full-screen panels that replace the port list (e.g. ProUpsellView)
     // Returns (view, isShowing binding name) pairs
     public private(set) var panelBuilders: [(_ dismiss: @escaping () -> Void) -> AnyView] = []
-    public func register(panel: @escaping (_ dismiss: @escaping () -> Void) -> AnyView) {
+    // Returns the panel's index, for FooterContext.showPanel(_:).
+    @discardableResult
+    public func register(panel: @escaping (_ dismiss: @escaping () -> Void) -> AnyView) -> Int {
         panelBuilders.append(panel)
+        return panelBuilders.count - 1
+    }
+
+    // Context-menu items for a connected port's row in the popover. Nil means
+    // nothing to add; the row gets no context menu when every builder says nil.
+    public private(set) var portRowMenuBuilders: [(PortState, FooterContext) -> AnyView?] = []
+    public func register(portRowMenuBuilder: @escaping (PortState, FooterContext) -> AnyView?) {
+        portRowMenuBuilders.append(portRowMenuBuilder)
+    }
+
+    // A small trailing view in a connected port's row, left of the watts pill.
+    // Nil means nothing to show.
+    public private(set) var portRowAccessoryBuilders: [(PortState) -> AnyView?] = []
+    public func register(portRowAccessoryBuilder: @escaping (PortState) -> AnyView?) {
+        portRowAccessoryBuilders.append(portRowAccessoryBuilder)
     }
 
     // Per-port detail cards contributed by plugins, rendered below the host

@@ -395,7 +395,8 @@ struct PortListView: View {
                     port: port,
                     isCharging: portManager.isCharging,
                     fullyCharged: portManager.fullyCharged,
-                    lifecyclePhase: portManager.lifecyclePhases[port.id]
+                    lifecyclePhase: portManager.lifecyclePhases[port.id],
+                    footerContext: footerContext
                 ) {
                     select(port)
                 }
@@ -581,6 +582,8 @@ struct PortCardView: View {
     var isCharging: Bool = false
     var fullyCharged: Bool = false
     var lifecyclePhase: PortLifecyclePhase? = nil
+    // For plugin row hooks (context menu, accessory). Nil in previews/tests.
+    var footerContext: FooterContext? = nil
     let onSelect: () -> Void
     // Drives the icon's breathing opacity while a lifecycle phase is active.
     // Toggled once per phase start inside a repeatForever animation (see
@@ -596,6 +599,7 @@ struct PortCardView: View {
                 .padding(.vertical, 8)
         }
         .buttonStyle(WhatXCompactRowButtonStyle(isFirst: false))
+        .modifier(PluginRowMenu(items: menuItems))
         // Cross-fades the text and icon when a lifecycle phase starts,
         // changes, or hands off to the normal connected rendering.
         .animation(.easeInOut(duration: 0.2), value: lifecyclePhase)
@@ -638,6 +642,9 @@ struct PortCardView: View {
             // The text takes every point the pill and chevron don't need.
             .layoutPriority(1)
             Spacer(minLength: 4)
+            ForEach(Array(accessories.enumerated()), id: \.offset) { _, accessory in
+                accessory
+            }
             if let power = port.power {
                 // Fixed width for values under 100 W, so the name beside it
                 // doesn't re-wrap (and resize the card) as the watts change.
@@ -651,6 +658,15 @@ struct PortCardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    private var menuItems: [AnyView] {
+        guard let footerContext else { return [] }
+        return PluginRegistry.shared.portRowMenuBuilders.compactMap { $0(port, footerContext) }
+    }
+
+    private var accessories: [AnyView] {
+        PluginRegistry.shared.portRowAccessoryBuilders.compactMap { $0(port) }
     }
 
     private var rowText: PortRowText {
@@ -707,6 +723,24 @@ struct PortCardView: View {
 }
 
 // MARK: - Height measuring
+
+// Adds a context menu only when plugins contributed items, so a free build
+// never shows an empty menu.
+private struct PluginRowMenu: ViewModifier {
+    let items: [AnyView]
+
+    func body(content: Content) -> some View {
+        if items.isEmpty {
+            content
+        } else {
+            content.contextMenu {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    item
+                }
+            }
+        }
+    }
+}
 
 private struct TopChromeHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0

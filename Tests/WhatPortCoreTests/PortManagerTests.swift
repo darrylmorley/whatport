@@ -1872,3 +1872,21 @@ import Testing
     #expect(manager.ports.count == 1)
     #expect(manager.ports.first?.power?.watts == 27.0)
 }
+
+// hasCCService: true only for a USB-C port with a USB-C CC entry in this
+// snapshot. MagSafe has a CC service too but stays on the snapshot path.
+@Test func portManagerMarksPortsWithAUSBCCCService() {
+    let manager = PortManager()
+    manager.applySnapshot(PortManagerSnapshot(
+        phyData: [PhyInput(phyID: 0, portNumber: 1), PhyInput(phyID: 1, portNumber: 2)],
+        tbData: [ThunderboltInput(socketID: 1), ThunderboltInput(socketID: 2)],
+        ccData: [
+            CCInput(portNumber: 1, portType: "USB-C", active: false),
+            CCInput(portNumber: 1, portType: "MagSafe 3", active: true),
+        ]
+    ))
+    let byID = Dictionary(uniqueKeysWithValues: manager.ports.map { ($0.id, $0) })
+    #expect(byID[1]?.hasCCService == true)
+    #expect(byID[2]?.hasCCService == false)
+    #expect(byID[101]?.hasCCService == false)
+}

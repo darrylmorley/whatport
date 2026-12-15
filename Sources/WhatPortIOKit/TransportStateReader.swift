@@ -38,6 +38,7 @@ public struct RawDPTransportState: Sendable {
     public let sinkCount: Int            // number of connected displays
     public let branchDevice: String      // MST hub / converter chip ID, e.g. "Dp1.2"
     public let dfpType: String           // downstream-facing port type, e.g. "HDMI"
+    public let edid: Data?               // the attached display's raw EDID
 }
 
 public struct RawCIOTransportState: Sendable {
@@ -95,7 +96,8 @@ public enum TransportStateReader {
                 tunneled: ioBool(props["Tunneled"]),
                 sinkCount: ioInt(props["SinkCount"]),
                 branchDevice: ioString(props["BranchDeviceID"]),
-                dfpType: ioString(props["DFP Type Description"])
+                dfpType: ioString(props["DFP Type Description"]),
+                edid: props["EDID"] as? Data
             )
             results.append(data)
         }

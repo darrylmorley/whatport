@@ -34,6 +34,23 @@ import os
 // emit. Those are surfaced synchronously via onLifecycleEvent, alongside the
 // same debounced refresh the other classes trigger.
 
+// A USB-C CC service's Active value, read inside its interest callback (or on
+// match / wake), stamped before any debounce. Plain values only: nothing above
+// this layer sees an IOKit type.
+public struct RawCCPresenceEvent: Sendable, Equatable {
+    public let portNumber: Int
+    public let portType: String
+    public let present: Bool
+    public let timestamp: Date
+
+    public init(portNumber: Int, portType: String, present: Bool, timestamp: Date) {
+        self.portNumber = portNumber
+        self.portType = portType
+        self.present = present
+        self.timestamp = timestamp
+    }
+}
+
 final class PortNotifier: @unchecked Sendable {
     // Classes whose appearance / termination / property changes indicate a
     // port state change. CC covers cable-only plugs into empty ports; the
@@ -81,6 +98,7 @@ final class PortNotifier: @unchecked Sendable {
     private var portIdentities: [UInt64: PortIdentity] = [:]
     private var onChange: (@Sendable () -> Void)?
     private var onLifecycleEvent: (@Sendable (RawPortLifecycleEvent) -> Void)?
+    private var onCCPresence: (@Sendable (RawCCPresenceEvent) -> Void)?
     private let queue = DispatchQueue(label: "app.whatport.notifier")
     private var debounceTask: Task<Void, Never>?
     // Suppresses the change signal during the initial arming drain, so we
@@ -99,7 +117,8 @@ final class PortNotifier: @unchecked Sendable {
     // only caller is the app main thread.
     func start(
         onChange: @escaping @Sendable () -> Void,
-        onLifecycleEvent: @escaping @Sendable (RawPortLifecycleEvent) -> Void
+        onLifecycleEvent: @escaping @Sendable (RawPortLifecycleEvent) -> Void,
+        onCCPresence: @escaping @Sendable (RawCCPresenceEvent) -> Void = { _ in }
     ) {
         // Pairs with stop() latching this true: without resetting it here, a
         // stop()-then-start() restart would leave the next stop() thinking
@@ -108,6 +127,7 @@ final class PortNotifier: @unchecked Sendable {
 
         self.onChange = onChange
         self.onLifecycleEvent = onLifecycleEvent
+        self.onCCPresence = onCCPresence
 
         let port = IONotificationPortCreate(kIOMainPortDefault)
         IONotificationPortSetDispatchQueue(port, queue)
@@ -226,6 +246,7 @@ final class PortNotifier: @unchecked Sendable {
 
         onChange = nil
         onLifecycleEvent = nil
+        onCCPresence = nil
     }
 
     deinit {
@@ -244,6 +265,9 @@ final class PortNotifier: @unchecked Sendable {
         var sawService = false
         while case let service = IOIteratorNext(iter), service != 0 {
             registerInterest(for: service, context: context, contextPtr: contextPtr)
+            if context.className == "IOPortTransportStateCC" && !isArming {
+                emitCCPresence(service)
+            }
             IOObjectRelease(service)
             sawService = true
         }
@@ -314,6 +338,11 @@ final class PortNotifier: @unchecked Sendable {
     // debounced lifecycle event when the service has a cached port identity
     // and the message type decodes to a known signal.
     private func handleInterest(service: io_service_t, className: String, messageType: UInt32) {
+        // Any message code triggers the read: the codes are private and were
+        // only observed on one Mac. Details still come from the snapshot.
+        if className == "IOPortTransportStateCC" {
+            emitCCPresence(service)
+        }
         scheduleDebounce()
 
         guard className == "IOAccessoryManager" else { return }
@@ -351,6 +380,33 @@ final class PortNotifier: @unchecked Sendable {
         guard let portNumber = ioLocationInPlaneInt(service) else { return nil }
 
         return PortIdentity(portNumber: portNumber, isMagSafe: portType.lowercased().contains("magsafe"))
+    }
+
+    // Re-read every USB-C CC service now (e.g. after wake, when notifications
+    // during sleep may have been lost). Safe from any thread except `queue`.
+    func rereadCC() {
+        queue.async { [weak self] in
+            guard let self, !self.stopLock.withLock({ $0 }) else { return }
+            withMatchingServices(className: "IOPortTransportStateCC") { service in
+                self.emitCCPresence(service)
+            }
+        }
+    }
+
+    // Runs on `queue`. Reuses CCReader.parse so the port-number and type rules
+    // stay in one place. MagSafe CC services are skipped (out of scope).
+    private func emitCCPresence(_ service: io_service_t) {
+        let timestamp = Date()
+        guard let onCCPresence,
+              let properties = ioProperties(service),
+              let entry = CCReader.parse(properties: properties, cableProductType: "", cablePDRevision: 0),
+              entry.portType == "USB-C" else { return }
+        onCCPresence(RawCCPresenceEvent(
+            portNumber: entry.portNumber,
+            portType: entry.portType,
+            present: entry.active,
+            timestamp: timestamp
+        ))
     }
 
     // Coalesce rapid-fire notifications into a single callback.

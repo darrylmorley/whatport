@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let dataSource = LivePortDataSource()
     private var dataTask: Task<Void, Never>?
     private var lifecycleTask: Task<Void, Never>?
+    private var ccPresenceTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private var statusItemMoveObserver: NSObjectProtocol?
 
@@ -117,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         dataTask?.cancel()
         lifecycleTask?.cancel()
+        ccPresenceTask?.cancel()
         dataSource.stop()
 
         // Run plugin teardown hooks
@@ -249,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func startDataPipeline() {
         let stream = dataSource.observePortUpdates()
         let lifecycleStream = dataSource.observeLifecycleEvents()
+        let ccPresenceStream = dataSource.observeCCPresence()
 
         dataTask = Task {
             await dataSource.start()
@@ -271,6 +274,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
             for await event in lifecycleStream {
                 portManager.applyLifecycleSignal(SnapshotAdapter.convert(event))
+            }
+        }
+
+        // Third stream: CC presence, for instant connect/disconnect events.
+        ccPresenceTask = Task {
+            await dataSource.start()
+
+            for await event in ccPresenceStream {
+                portManager.applyCablePresence(SnapshotAdapter.convert(event))
             }
         }
     }
@@ -465,6 +477,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // shown. (showingSettings lives on the shared FooterContext now.)
     func popoverDidClose(_ notification: Notification) {
         footerContext?.showingSettings = false
+        // Panels (the Pro upsell, the automation editor) reset too, so
+        // unsaved editor changes are discarded on close.
+        footerContext?.dismissPanel()
     }
 
     // MARK: - Status item context menu (right-click)

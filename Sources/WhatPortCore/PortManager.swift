@@ -245,6 +245,13 @@ public final class PortManager: @unchecked Sendable {
         }
     }
 
+    // CC presence read in the IOKit interest callback, forwarded to the
+    // recorder so connect/disconnect can be written without waiting for a
+    // snapshot. Same executor rule as applyLifecycleSignal.
+    public func applyCablePresence(_ input: CablePresenceInput) {
+        recorder?.recordCablePresence(input)
+    }
+
     // Called by the IOKit layer whenever a lifecycle notification decodes to
     // one of the known signals. Separate from applySnapshot because these
     // notifications arrive on their own interest-notification path, not the
@@ -915,6 +922,8 @@ public struct DPTransportInput: Sendable {
     public let sinkCount: Int
     public let branchDevice: String      // MST hub / converter chip, e.g. "Dp1.2"
     public let dfpType: String           // downstream port type, e.g. "HDMI"
+    // Serial read from the display's EDID (EDIDSerial). Nil when absent or a placeholder.
+    public let displaySerial: String?
 
     public init(
         portNumber: Int,
@@ -925,8 +934,10 @@ public struct DPTransportInput: Sendable {
         tunneled: Bool = false,
         sinkCount: Int = 0,
         branchDevice: String = "",
-        dfpType: String = ""
+        dfpType: String = "",
+        displaySerial: String? = nil
     ) {
+        self.displaySerial = displaySerial
         self.portNumber = portNumber
         self.active = active
         self.linkRate = linkRate
@@ -1180,6 +1191,11 @@ extension PortManager {
             usbCHasSMCEvidence: usbCHasSMCEvidence,
             smcContractPorts: magSafeSMCContractPorts
         )
+        // USB-C ports only: MagSafe has a CC service too, but connect/disconnect
+        // for it stays on the snapshot path (connect-detection spec).
+        for index in results.indices {
+            results[index].hasCCService = ccByPort[results[index].id] != nil
+        }
         stampMagSafeHPMData(&nonUSBC, hpmPorts: hpmPorts)
         results.append(contentsOf: nonUSBC)
 
@@ -1383,6 +1399,10 @@ extension PortManager {
                 dpTransport: dpTransport,
                 cioTransport: cioTransport
             )
+
+            results[i].displaySerials = Set(dpTransport
+                .filter { $0.portNumber == portID && $0.active }
+                .compactMap(\.displaySerial)).sorted()
 
             // Provisioned / blocked / tunnelled transports (the "why doesn't
             // my dock work" answer). HPM lists are M3+; CIO lists need a TB

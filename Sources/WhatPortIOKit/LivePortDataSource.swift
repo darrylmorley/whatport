@@ -38,6 +38,7 @@ public final class LivePortDataSource: @unchecked Sendable, PortDataSource {
     private nonisolated(unsafe) var pollTask: Task<Void, Never>?
     private nonisolated(unsafe) var continuation: AsyncStream<PortSnapshot>.Continuation?
     private nonisolated(unsafe) var lifecycleContinuation: AsyncStream<RawPortLifecycleEvent>.Continuation?
+    private nonisolated(unsafe) var ccPresenceContinuation: AsyncStream<RawCCPresenceEvent>.Continuation?
     // Guards start()/stop() as an atomic compare-and-set: a plain Bool plus a
     // separate guard-then-write would let two racing callers (e.g. an
     // AppDelegate terminate racing a stream's onTermination) both read
@@ -81,6 +82,19 @@ public final class LivePortDataSource: @unchecked Sendable, PortDataSource {
         }
     }
 
+    // USB-C CC presence read in the notifier callback. Same whole-source stop
+    // contract as observeLifecycleEvents(). Bounded: one plug sends a few
+    // duplicate messages per port, and the newest value is the one that counts.
+    public func observeCCPresence() -> AsyncStream<RawCCPresenceEvent> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(32)) { continuation in
+            self.ccPresenceContinuation = continuation
+
+            continuation.onTermination = { @Sendable [weak self] _ in
+                self?.stop()
+            }
+        }
+    }
+
     public func start() async {
         // Atomic compare-and-set (see runningLock's doc comment): flips to
         // running and reports whether it was already running.
@@ -104,6 +118,9 @@ public final class LivePortDataSource: @unchecked Sendable, PortDataSource {
             },
             onLifecycleEvent: { [weak self] event in
                 self?.lifecycleContinuation?.yield(event)
+            },
+            onCCPresence: { [weak self] event in
+                self?.ccPresenceContinuation?.yield(event)
             }
         )
 
@@ -116,6 +133,7 @@ public final class LivePortDataSource: @unchecked Sendable, PortDataSource {
     // NSWorkspace.didWakeNotification lives in AppKit, so the app target
     // registers for it and calls this method.
     public func handleWake() {
+        notifier.rereadCC()
         yieldSnapshot()
     }
 
@@ -141,6 +159,8 @@ public final class LivePortDataSource: @unchecked Sendable, PortDataSource {
         continuation = nil
         lifecycleContinuation?.finish()
         lifecycleContinuation = nil
+        ccPresenceContinuation?.finish()
+        ccPresenceContinuation = nil
     }
 
     private func yieldSnapshot() {

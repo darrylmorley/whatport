@@ -10,6 +10,8 @@ public protocol PortDataSource: Sendable {
     // contract established, transport ready), delivered as they happen
     // rather than folded into a snapshot. See RawPortLifecycleEvent.
     func observeLifecycleEvents() -> AsyncStream<RawPortLifecycleEvent>
+    // USB-C CC presence, read the moment its notification fires.
+    func observeCCPresence() -> AsyncStream<RawCCPresenceEvent>
     func start() async
     func stop()
 }
@@ -113,6 +115,10 @@ public enum SnapshotReader {
     }
 
     public static func takeSnapshot(smc: SMCPowerReader) -> PortSnapshot {
+        // Stamped at the start of the read, not the end: a CC read here can
+        // precede a notification that lands while the rest is still reading,
+        // and the recorder orders the two by these timestamps.
+        let startedAt = Date()
         // Read the SMC once and reuse for the per-port channels, the system DC-in
         // power, and the power-metering-available flag.
         let smcPortPower = smc.readPortPowerChannels()
@@ -159,7 +165,7 @@ public enum SnapshotReader {
             : smc.readPortContracts()
 
         return PortSnapshot(
-            timestamp: .now,
+            timestamp: startedAt,
             hpmPorts: HPMReader.readAll(),
             phyData: PhyReader.readAll(),
             thunderboltData: ThunderboltReader.readAll(),
